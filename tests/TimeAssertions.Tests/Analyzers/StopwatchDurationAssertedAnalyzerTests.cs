@@ -125,6 +125,8 @@ internal sealed class StopwatchDurationAssertedAnalyzerTests
             {
                 public static void Reset(ref long value) => value = 0;
 
+                public static void Replace(out long value, object assertion) => value = 42;
+
                 public static void Show(in long value) => Console.WriteLine(value);
 
                 public static int Twice(this int value) => value * 2;
@@ -146,6 +148,9 @@ internal sealed class StopwatchDurationAssertedAnalyzerTests
                     await Assert.That({|TIMEA005:elapsed|}).IsGreaterThan(0L);
                     Refs.Reset(ref elapsed);
                     await Assert.That(elapsed).IsEqualTo(0L);
+                    elapsed = sw.ElapsedMilliseconds;
+                    Refs.Replace(out elapsed, Assert.That({|TIMEA005:elapsed|}).IsGreaterThan(0L));
+                    await Assert.That(elapsed).IsEqualTo(42L);
                     elapsed = sw.ElapsedMilliseconds;
                     Refs.Show(in elapsed);
                     await Assert.That({|TIMEA005:elapsed|}).IsGreaterThan(0L);

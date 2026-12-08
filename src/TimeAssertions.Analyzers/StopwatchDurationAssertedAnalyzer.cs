@@ -131,7 +131,8 @@ public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
         }
 
         /// <summary>Records a local overwritten by the call it is an <see langword="out"/> or <see langword="ref"/> argument
-        /// of: afterwards it holds the callee's value, which is not followed.</summary>
+        /// of: after the call it holds the callee's value, which is not followed. The overwrite takes effect at the end of
+        /// the call, so a later argument of the same call still reads the earlier value.</summary>
         /// <param name="operation">The argument.</param>
         /// <param name="argument">Not used.</param>
         /// <returns><see langword="null"/>.</returns>
@@ -139,7 +140,8 @@ public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
         {
             if (operation.Value is ILocalReferenceOperation local && IsOutOrRef(operation.Syntax))
             {
-                _assignments.Enqueue(new Assignment(local.Local, operation.Syntax.Span.End, operation));
+                var call = operation.Parent ?? operation;
+                _assignments.Enqueue(new Assignment(local.Local, call.Syntax.Span.End, operation));
             }
 
             return null;
