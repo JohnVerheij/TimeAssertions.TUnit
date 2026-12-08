@@ -2,10 +2,59 @@
 <!-- https://learn.microsoft.com/dotnet/fundamentals/package-validation/diagnostic-ids -->
 <Suppressions xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
   <Suppression>
-    <DiagnosticId>CP0003</DiagnosticId>
-    <Target>TimeAssertions.TUnit, Version=0.11.1.0, Culture=neutral, PublicKeyToken=null</Target>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:TUnit.Assertions.Extensions.ObservableTimeProvider_HasAtMostActiveTimerCount_Int_Assertion</Target>
     <Left>lib/net10.0/TimeAssertions.TUnit.dll</Left>
     <Right>lib/net10.0/TimeAssertions.TUnit.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:TUnit.Assertions.Extensions.ObservableTimeProvider_HasAtMostActiveTimerCount_Int_Assertion</Target>
+    <Left>lib/net11.0/TimeAssertions.TUnit.dll</Left>
+    <Right>lib/net11.0/TimeAssertions.TUnit.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:TimeAssertions.TUnit.ActiveTimerAssertions.HasAtMostActiveTimerCount(TimeAssertions.ObservableTimeProvider,System.Int32)</Target>
+    <Left>lib/net10.0/TimeAssertions.TUnit.dll</Left>
+    <Right>lib/net10.0/TimeAssertions.TUnit.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:TUnit.Assertions.Extensions.ActiveTimerAssertions.HasAtMostActiveTimerCount``1(TUnit.Assertions.Core.IAssertionSource{``0},System.Int32,System.String)</Target>
+    <Left>lib/net10.0/TimeAssertions.TUnit.dll</Left>
+    <Right>lib/net10.0/TimeAssertions.TUnit.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:TimeAssertions.TUnit.ActiveTimerAssertions.HasAtMostActiveTimerCount(TimeAssertions.ObservableTimeProvider,System.Int32)</Target>
+    <Left>lib/net11.0/TimeAssertions.TUnit.dll</Left>
+    <Right>lib/net11.0/TimeAssertions.TUnit.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:TUnit.Assertions.Extensions.ActiveTimerAssertions.HasAtMostActiveTimerCount``1(TUnit.Assertions.Core.IAssertionSource{``0},System.Int32,System.String)</Target>
+    <Left>lib/net11.0/TimeAssertions.TUnit.dll</Left>
+    <Right>lib/net11.0/TimeAssertions.TUnit.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0003</DiagnosticId>
+    <Target>TimeAssertions.TUnit, Version=0.12.0.0, Culture=neutral, PublicKeyToken=null</Target>
+    <Left>lib/net10.0/TimeAssertions.TUnit.dll</Left>
+    <Right>lib/net10.0/TimeAssertions.TUnit.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0003</DiagnosticId>
+    <Target>TimeAssertions.TUnit, Version=0.12.0.0, Culture=neutral, PublicKeyToken=null</Target>
+    <Left>lib/net11.0/TimeAssertions.TUnit.dll</Left>
+    <Right>lib/net11.0/TimeAssertions.TUnit.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
   </Suppression>
 </Suppressions>

@@ -11,6 +11,9 @@
          duration formatting and basic time math. The list below covers the TUnit adapter,
          tests, and pack-time tooling (SBOM, SourceLink). -->
     <PackageVersion Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="5.6.0" />
+    <!-- Roslyn for the analyzer tests, which compile snippets and run the analyzers on them. The analyzer project
+         itself overrides it with the version the oldest supported SDK's compiler loads. -->
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
     <PackageVersion Include="Microsoft.Sbom.Targets" Version="4.1.13" />
     <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="11.0.100" />
     <PackageVersion Include="PublicApiGenerator" Version="11.5.4" />

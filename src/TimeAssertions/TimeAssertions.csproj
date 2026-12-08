@@ -11,12 +11,12 @@
     <IsPackable>true</IsPackable>
     <PackageId>TimeAssertions</PackageId>
     <ProductName>TimeAssertions</ProductName>
-    <Version>0.12.0</Version>
-    <PackageValidationBaselineVersion>0.11.1</PackageValidationBaselineVersion>
+    <Version>0.13.0</Version>
+    <PackageValidationBaselineVersion>0.12.0</PackageValidationBaselineVersion>
     <Authors>John Verheij</Authors>
     <Copyright>Copyright (c) 2026 John Verheij</Copyright>
-    <Description>Framework-agnostic core for testing time-dependent code. ObservableTimeProvider is a TimeProvider decorator that tracks the timers created against it (leaks, schedules, fires) and lets a test await timer events instead of sleeping; ObservableFakeTimeProvider adds a FakeTimeProvider with advance helpers that wait until the woken loops have armed their next timer. Also ships duration formatting and rendering helpers for failure messages. Test-framework-specific entry points live in adapter packages (TimeAssertions.TUnit); adapters for other test frameworks are not planned, as the family targets TUnit.</Description>
-    <PackageTags>assertions;testing;timing;timespan;timeprovider;faketimeprovider;timers;duration;dotnet;aot</PackageTags>
+    <Description>Framework-agnostic core for testing time-dependent code. ObservableTimeProvider is a TimeProvider decorator that tracks the timers created against it (leaks, schedules, fires) and lets a test await timer events instead of sleeping; ObservableFakeTimeProvider adds a FakeTimeProvider with advance helpers that wait until the woken loops have armed their next timer. Also ships duration formatting and rendering helpers for failure messages, and analyzers that report real-time waits, wall-clock reads and a fake clock moved inside a poll in test code. Test-framework-specific entry points live in adapter packages (TimeAssertions.TUnit); adapters for other test frameworks are not planned, as the family targets TUnit.</Description>
+    <PackageTags>assertions;testing;timing;timespan;timeprovider;faketimeprovider;timers;duration;analyzers;dotnet;aot</PackageTags>
     <PackageProjectUrl>https://timeassertions.dev</PackageProjectUrl>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
@@ -82,6 +82,24 @@
   <ItemGroup>
     <None Include="README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
+
+  <ItemGroup>
+    <!-- The analyzers ship in this package under analyzers/dotnet/cs, where the compiler of every consuming project
+         loads them. The family's package analyzer rejects a project reference to a Roslyn component (dpfa Proj1300),
+         so pack takes the built file by path; the target below builds it first. -->
+    <None Include="../TimeAssertions.Analyzers/bin/$(Configuration)/netstandard2.0/TimeAssertions.Analyzers.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+  </ItemGroup>
+
+  <!-- A pack that builds (dotnet pack without no-build, a solution-level pack too) restores and builds the analyzers before
+       it collects the package files, so the DLL it packs is current and present on a clean tree. The restore comes first,
+       in an evaluation of its own (the session property is what restore itself sets): a pack of this project alone
+       restores only this project, as the analyzers are not a project reference. A no-build pack, as in CI after the
+       solution build, takes the built file. The global properties of this project pass on, so a solution build reuses
+       its own build of the analyzers. -->
+  <Target Name="BuildTimeAnalyzers" BeforeTargets="GenerateNuspec" Condition="'$(NoBuild)' != 'true'">
+    <MSBuild Projects="../TimeAssertions.Analyzers/TimeAssertions.Analyzers.csproj" Targets="Restore" Properties="MSBuildRestoreSessionId=$([System.Guid]::NewGuid())" />
+    <MSBuild Projects="../TimeAssertions.Analyzers/TimeAssertions.Analyzers.csproj" Targets="Build" />
+  </Target>
 
   <ItemGroup>
     <!-- The core tests drive the change-ordering seam and read the armed-timer count directly. -->

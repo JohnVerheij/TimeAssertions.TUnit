@@ -85,4 +85,10 @@
     <PackageReference Include="TimeAssertions.TUnit" Version="$(SmokePackageVersion)" />
   </ItemGroup>
 
+  <!-- The analyzers ship in the TimeAssertions package and reach a project that references only TimeAssertions.TUnit:
+       the build fails when the packed packages do not bring them here. -->
+  <Target Name="RequireTimeAssertionsAnalyzers" AfterTargets="ResolveLockFileAnalyzers" Condition="'$(ArtifactsLocalFeedExists)' == 'true'">
+    <Error Condition="'@(Analyzer->WithMetadataValue('Filename', 'TimeAssertions.Analyzers'))' == ''" Text="TimeAssertions.Analyzers.dll did not reach this project through the TimeAssertions.TUnit package." />
+  </Target>
+
 </Project>

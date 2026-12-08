@@ -15,6 +15,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-08: advance when timers exist, repeated settles, the first analyzers
+
+### Added
+
+- **`ObservableFakeTimeProvider.AdvanceWhenTimersCreatedAsync(long count, TimeSpan delta, CancellationToken cancellationToken)`** waits until `count` timers have been created through the provider, then advances the fake clock by `delta`: the wait for the loops' first timers and the advance in one call. When the timers already exist, the clock moves before the call returns. When the token ends the wait, the `OperationCanceledException` says how many timers it waited for, how many were created, and that the clock did not move.
+- **`ObservableFakeTimeProvider.AdvanceAndSettleWhenTimersCreatedAsync(long count, TimeSpan delta, CancellationToken cancellationToken)`** does the same and then settles as `AdvanceAndSettleAsync` does, until the loops woken by the advance have armed their next timers.
+- **`ObservableFakeTimeProvider.AdvanceAndSettleAsync(TimeSpan delta, int times, CancellationToken cancellationToken)`** advances and settles `times` times in a row. When a step's woken loop arms nothing, the cancellation says how many advances were made.
+- **`ObservableTimeProvider.StartAndWaitForTimersCreatedAsync(Func<Task> start, long count, CancellationToken cancellationToken)`** starts an operation, waits until `count` timers have been created since it started, and returns the operation's task, still running: a test no longer reads the count of earlier timers and adds to it. When the operation completes before it created them, the call rethrows the operation's failure, or throws an `InvalidOperationException` that says how many timers were created.
+- **`HasAtMostActiveTimerCount(int count)`** on `ObservableTimeProvider`: at most `count` timers are active, the synchronous form of `HasAtMostActiveTimerCountEventually`. A failure lists each active timer's schedule after `found 3 (maximum=2, actual=3)`.
+- **Analyzers for test code**, shipped in the TimeAssertions package; a project that references only TimeAssertions.TUnit gets them too. Each diagnostic links to its README section.
+- **`TIMEA001`** (info): `Thread.Sleep`, or `Task.Delay` without a `TimeProvider`, waits in real time. A delay given to `Task.WhenAny` together with a task that is not itself a `Task.Delay`, as an argument or in an array or collection expression, is a bound and is left alone.
+- **BREAKING:** **`TIMEA002`** (warning): such a wait, or a `Task.Delay` on `TimeProvider.System`, in a method that also moves a fake clock (`Advance`, `SetUtcNow`, `AdjustTime`, the advance helpers). A build with `TreatWarningsAsErrors` fails on such code until it is fixed or the rule is lowered in `.editorconfig` (`dotnet_diagnostic.TIMEA002.severity = suggestion`).
+- **`TIMEA003`** (info): a read of `DateTime.Now`, `DateTime.UtcNow`, `DateTime.Today`, `DateTimeOffset.Now` or `DateTimeOffset.UtcNow`.
+- **BREAKING:** **`TIMEA004`** (warning): a fake clock moved inside the poll of TUnit's `Eventually` or `WaitsFor`, of `SpinWait.SpinUntil`, `WaitUntilAsync` or `AdvanceUntilAsync`, directly or through a method of the same file, so the clock moves once per retry. A build with `TreatWarningsAsErrors` fails on such code until it is fixed or the rule is lowered in `.editorconfig` (`dotnet_diagnostic.TIMEA004.severity = suggestion`).
+- **`TIMEA005`** (info): a duration measured with a `Stopwatch` given to `Assert.That`, also through a conversion, a `TimeSpan` member, an operator or a local; `WithinTimeBudget` gives an upper bound with a failure text.
+- **`TIMEA006`** (info, off by default): `TimeProvider.System` in a project that enables the rule in its `.editorconfig` (a unit test project), the clock of a `Task.Delay` included (the message then advises waiting for the effect), except as the bound of the test's own `WaitAsync`, `CancellationTokenSource` or `Task.WhenAny`, and where `TIMEA002` reports the delay.
+
+### Changed
+
+- **`TUnit.Assertions`** and **`TUnit.Core`** minimum versions raised from 1.85.0 to 1.90.6.
+- **`Microsoft.Extensions.TimeProvider.Testing`** minimum version raised from 10.11.0 to 10.11.1 on `net10.0`.
+- **`Microsoft.Extensions.TimeProvider.Testing`** minimum version raised from 11.0.0 to 11.0.1 on `net11.0`.
+- **The README section on MA0166** says that MA0166 also offers the fake clock for a `Task.Delay` in a test, which then waits for an advance that no one makes.
+
 ## [0.12.0] - 2026-11-15: .NET 11, timer assertion and timeline rendering fixes
 
 ### Added
@@ -288,7 +312,8 @@ First public release, positioned as the TUnit assertion package for projects com
 
 - **AOT-compatible, trimmable, no runtime reflection** in the assertion path.
 
-[unreleased]: https://github.com/JohnVerheij/TimeAssertions.TUnit/compare/v0.12.0...HEAD
+[unreleased]: https://github.com/JohnVerheij/TimeAssertions.TUnit/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/JohnVerheij/TimeAssertions.TUnit/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/JohnVerheij/TimeAssertions.TUnit/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/JohnVerheij/TimeAssertions.TUnit/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/JohnVerheij/TimeAssertions.TUnit/compare/v0.10.0...v0.11.0

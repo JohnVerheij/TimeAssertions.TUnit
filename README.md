@@ -37,6 +37,7 @@ A TUnit-native fluent time-assertion DSL on top of `Microsoft.Extensions.Time.Te
   - [Pending-timer due-time assertions](#pending-timer-due-time-assertions)
   - [Driving timer loops without real time](#driving-timer-loops-without-real-time)
 - [Failure diagnostics](#failure-diagnostics)
+- [Analyzers](#analyzers)
 - [Cookbook: common patterns](#cookbook-common-patterns)
 - [Design notes](#design-notes)
 - [Stability intent (pre-1.0)](#stability-intent-pre-10)
@@ -71,8 +72,8 @@ This repo ships **two** NuGet packages:
 
 | Package | Purpose | Depends on |
 |---|---|---|
-| [`TimeAssertions`](https://www.nuget.org/packages/TimeAssertions/) | Framework-agnostic core: `ObservableTimeProvider` (timer tracking and event-driven waits), `ObservableFakeTimeProvider` (an observed fake clock with advance helpers), `TimeRenderingHelpers` (failure-message formatting), `TimelineRenderer` | `Microsoft.Extensions.TimeProvider.Testing` |
-| [`TimeAssertions.TUnit`](https://www.nuget.org/packages/TimeAssertions.TUnit/) | TUnit-specific entry points: `HasAdvancedExactly()`, `HasAdvancedApproximately()`, `HasUtcNow()`, `HasUtcNowApproximately()`, `IsRecent()`, `IsBeforeNow()`, `IsAfterNow()`, `WithinTimeBudget()`, `WithinTimeBudgetCapturing()`, `WasInvokedAtMostOncePer()`, `HasNoActiveTimers()`, `HasActiveTimerCount(int)`, `HasActiveTimers()`, `HasAtLeastActiveTimerCount(int)`, `HasNoActiveTimersEventually()`, `HasActiveTimerCountEventually()`, `HasAtLeastActiveTimerCountEventually()`, `HasAtMostActiveTimerCountEventually()`, `HasActiveTimersEventually()`, `HasNextTimerDueApproximately()`, `HasPendingTimerDueWithin()`, `HasTimerScheduled()`, `HasNoTimerScheduled()`, `HasTimerScheduledEventually()`, `HasTimerFiredCount(int)`, `HasNoTimerFired()`, `HasTimerFiredAtLeast(int)` | `TimeAssertions` + `TUnit.Assertions` + `TUnit.Core` + `Microsoft.Extensions.TimeProvider.Testing` |
+| [`TimeAssertions`](https://www.nuget.org/packages/TimeAssertions/) | Framework-agnostic core: `ObservableTimeProvider` (timer tracking and event-driven waits), `ObservableFakeTimeProvider` (an observed fake clock with advance helpers), `TimeRenderingHelpers` (failure-message formatting), `TimelineRenderer`, and the [analyzers](#analyzers) `TIMEA001` to `TIMEA006` | `Microsoft.Extensions.TimeProvider.Testing` |
+| [`TimeAssertions.TUnit`](https://www.nuget.org/packages/TimeAssertions.TUnit/) | TUnit-specific entry points: `HasAdvancedExactly()`, `HasAdvancedApproximately()`, `HasUtcNow()`, `HasUtcNowApproximately()`, `IsRecent()`, `IsBeforeNow()`, `IsAfterNow()`, `WithinTimeBudget()`, `WithinTimeBudgetCapturing()`, `WasInvokedAtMostOncePer()`, `HasNoActiveTimers()`, `HasActiveTimerCount(int)`, `HasActiveTimers()`, `HasAtLeastActiveTimerCount(int)`, `HasAtMostActiveTimerCount(int)`, `HasNoActiveTimersEventually()`, `HasActiveTimerCountEventually()`, `HasAtLeastActiveTimerCountEventually()`, `HasAtMostActiveTimerCountEventually()`, `HasActiveTimersEventually()`, `HasNextTimerDueApproximately()`, `HasPendingTimerDueWithin()`, `HasTimerScheduled()`, `HasNoTimerScheduled()`, `HasTimerScheduledEventually()`, `HasTimerFiredCount(int)`, `HasNoTimerFired()`, `HasTimerFiredAtLeast(int)` | `TimeAssertions` + `TUnit.Assertions` + `TUnit.Core` + `Microsoft.Extensions.TimeProvider.Testing` |
 
 You install `TimeAssertions.TUnit`; `TimeAssertions` and `Microsoft.Extensions.TimeProvider.Testing` come transitively. Adapters for other test frameworks (NUnit, xUnit, MSTest) are not planned; the family targets TUnit.
 
@@ -82,7 +83,7 @@ The two packages place types in two namespaces with deliberately-different scope
 
 | Type / member | Namespace | Auto-imported? |
 |---|---|---|
-| `HasAdvancedExactly()`, `HasAdvancedApproximately()`, `HasUtcNow()`, `HasUtcNowApproximately()`, `IsRecent()`, `IsBeforeNow()`, `IsAfterNow()`, `WithinTimeBudget()`, `WithinTimeBudgetCapturing()`, `WasInvokedAtMostOncePer()`, `HasNoActiveTimers()`, `HasActiveTimerCount(int)`, `HasActiveTimers()`, `HasAtLeastActiveTimerCount(int)`, `HasNoActiveTimersEventually()`, `HasActiveTimerCountEventually()`, `HasAtLeastActiveTimerCountEventually()`, `HasAtMostActiveTimerCountEventually()`, `HasActiveTimersEventually()`, `HasNextTimerDueApproximately()`, `HasPendingTimerDueWithin()`, `HasTimerScheduled()`, `HasNoTimerScheduled()`, `HasTimerScheduledEventually()`, `HasTimerFiredCount(int)`, `HasNoTimerFired()`, `HasTimerFiredAtLeast(int)` (source-generated entries) | `TUnit.Assertions.Extensions` | **Yes**: TUnit auto-imports |
+| `HasAdvancedExactly()`, `HasAdvancedApproximately()`, `HasUtcNow()`, `HasUtcNowApproximately()`, `IsRecent()`, `IsBeforeNow()`, `IsAfterNow()`, `WithinTimeBudget()`, `WithinTimeBudgetCapturing()`, `WasInvokedAtMostOncePer()`, `HasNoActiveTimers()`, `HasActiveTimerCount(int)`, `HasActiveTimers()`, `HasAtLeastActiveTimerCount(int)`, `HasAtMostActiveTimerCount(int)`, `HasNoActiveTimersEventually()`, `HasActiveTimerCountEventually()`, `HasAtLeastActiveTimerCountEventually()`, `HasAtMostActiveTimerCountEventually()`, `HasActiveTimersEventually()`, `HasNextTimerDueApproximately()`, `HasPendingTimerDueWithin()`, `HasTimerScheduled()`, `HasNoTimerScheduled()`, `HasTimerScheduledEventually()`, `HasTimerFiredCount(int)`, `HasNoTimerFired()`, `HasTimerFiredAtLeast(int)` (source-generated entries) | `TUnit.Assertions.Extensions` | **Yes**: TUnit auto-imports |
 | `FakeTimeProvider` (the testable-clock type) | `Microsoft.Extensions.Time.Testing` | **No**: needed at the call site; recommended for `GlobalUsings.cs` |
 | `ObservableTimeProvider`, `ObservableFakeTimeProvider` (timer observation and the observed fake clock), `TimeRenderingHelpers` (formatting utilities for failure messages) | `TimeAssertions` | **No**: needed at the call site; recommended for `GlobalUsings.cs` |
 | `WithinTimeBudgetAssertion<T>`, `WithinTimeBudgetCapturingAssertion<T>` (the assertion classes behind `WithinTimeBudget()` and `WithinTimeBudgetCapturing()`) | `TimeAssertions.TUnit` | **No**: needed at the call site; recommended for `GlobalUsings.cs` |
@@ -277,6 +278,7 @@ The receiver is the recorded log itself, NOT the action being invoked: the consu
 | `HasActiveTimerCount(int expected)` | Asserts the exact number of active (undisposed) timers: the registration half of a disposal test. On mismatch the message renders expected vs actual counts plus each active timer's schedule, with an `(expected=N, actual=M)` trailer. |
 | `HasActiveTimers()` | Asserts at least one timer is active: the positive-presence counterpart for the registration half of a disposal test, without pinning the exact count. |
 | `HasAtLeastActiveTimerCount(int count)` | Asserts the active count is at least `count`, for a lower bound rather than an exact count. On a shortfall the message renders the required minimum vs actual count plus each active timer's schedule, with a `(minimum=N, actual=M)` trailer. |
+| `HasAtMostActiveTimerCount(int count)` *(v0.13.0+)* | Asserts the active count is at most `count`: an upper bound, such as "the active set stays bounded" once the code has settled. A timer that is disabled but not disposed counts as active. On an excess the message renders the maximum vs actual count plus each active timer's schedule, with a `(maximum=N, actual=M)` trailer. |
 | `HasNoActiveTimersEventually(cancellationToken)` or `(timeout, cancellationToken)` | Waits until no timer is active: the asynchronous disposal race a synchronous check cannot see (see below). Event-driven: the count is re-checked each time a timer is created, changed, fired, or disposed. On a timeout the message names each survivor by its schedule with a `(count=N)` trailer. |
 | `HasActiveTimerCountEventually(int count, ...)` | The count-targeted sibling: waits until the active count equals `count`. On a timeout the message renders the expected and actual counts with an `(expected=N, actual=M)` trailer. |
 | `HasAtLeastActiveTimerCountEventually(int count, ...)` | The asynchronous lower bound: waits until at least `count` timers are active. The right shape for a registration wait where more than one timer may register. On a timeout the message renders a `(minimum=N, actual=M)` trailer. |
@@ -365,10 +367,13 @@ Which helper when:
 | The test wants to | Use | Because |
 |---|---|---|
 | Advance a known amount and let every woken loop finish its step | `AdvanceAndSettleAsync(delta, ct)` | It waits until each woken loop has armed its next wait. |
+| Do that several times in a row | `AdvanceAndSettleAsync(delta, times, ct)` | Each step settles before the next, and a canceled step says how many advances were made. |
 | Drive an operation through an unknown number of waits until it completes (a reconnect backoff, a start that returns once connected) | `AdvanceOnEachTimerUntilAsync(task, step, ct)` | It advances once per new timer until the task completes, then reports the task's outcome. |
 | Drive a loop on a periodic timer (`PeriodicTimer`, a periodic `ITimer`) | `AdvanceUntilAsync(step, until, maxAdvance, ct)` with a condition the ticks themselves satisfy, such as `TimerFireCount` | A periodic timer is not waited for; it steps until the condition holds, bounded in fake time. |
 | Advance until a log line is written | `AdvanceOnEachTimerUntilAsync(collector.WaitForLogAsync(...), step, ct)` | The record is an event; the clock stops when it arrives. |
-| Wait until a loop has reached its first wait, before advancing | `WaitForTimersCreatedAsync(count, ct)`, or `HasTimerScheduledEventually(dueTime, ct)` when other code also creates timers | An advance before the timer exists is lost. |
+| Advance once the loops have reached their waits | `AdvanceWhenTimersCreatedAsync(count, delta, ct)`, or `AdvanceAndSettleWhenTimersCreatedAsync(count, delta, ct)` to let the woken loops finish their step | An advance before the timer exists is lost; the call waits for the timers first. |
+| Wait until a loop has reached its first wait, and do something else before advancing | `WaitForTimersCreatedAsync(count, ct)`, or `HasTimerScheduledEventually(dueTime, ct)` when other code also creates timers | It only waits. |
+| Start an operation that waits on a timer (a call held at a gate with a deadline), and wait until it does | `StartAndWaitForTimersCreatedAsync(() => operation, count, ct)` | It counts the timers created since the start, so earlier timers need no counting, and it fails at once when the operation completes or fails first. |
 | Wait until a stopped loop's timers are gone | `HasNoActiveTimersEventually(ct)`, or `WaitForTimersDisposedAsync(count, ct)` | The disposal often runs on a continuation, after the stop returns. |
 | Wait for any other condition on the provider | `WaitUntilAsync(condition, ct)` | It re-checks on each timer change. |
 
@@ -376,6 +381,9 @@ Which helper when:
 |---|---|
 | `Advance(TimeSpan)`, `SetUtcNow(DateTimeOffset)` | Move the owned fake clock, firing every timer that becomes due. `Advance` and the advance helpers below throw `ArgumentOutOfRangeException` naming `delta` or `step` for a negative advance or one past `DateTimeOffset.MaxValue`, before that advance moves the clock. While `Fake.AutoAdvanceAmount` is set, the check against the latest time is left to the fake clock, because reading the clock would then move it. |
 | `AdvanceAndSettleAsync(TimeSpan delta, CancellationToken)` | Advances, then waits until every loop woken by the advance has armed its next wait (as many timers created with a due time or re-armed with `Change` as one-shot timers fired; a timer created disabled counts once it is armed). The next assertion sees the loop's step completed. |
+| `AdvanceAndSettleAsync(TimeSpan delta, int times, CancellationToken)` *(v0.13.0+)* | The same, `times` times in a row: `AdvanceAndSettleAsync(PingInterval, times: 3, cancellationToken)`. `times` must be at least 1. When a step's woken loop arms nothing, the cancellation says how many advances were made; the steps before it stay made. |
+| `AdvanceWhenTimersCreatedAsync(long count, TimeSpan delta, CancellationToken)` *(v0.13.0+)* | Waits until `count` timers have been created through the provider (the cumulative `TimersCreatedCount`, as `WaitForTimersCreatedAsync` counts them), then advances by `delta`: the wait for the loops' first timers and the advance in one call. When the timers already exist, the clock moves before the call returns. When the token ends the wait, the clock has not moved and the cancellation says so. |
+| `AdvanceAndSettleWhenTimersCreatedAsync(long count, TimeSpan delta, CancellationToken)` *(v0.13.0+)* | The same, then settles as `AdvanceAndSettleAsync` does. Use the plain form when the advance ends what it wakes (a stop whose last timer fires): a settle would wait for a next timer that never comes. |
 | `AdvanceOnEachTimerUntilAsync(Task until, TimeSpan step, CancellationToken)` | Advances by `step` each time a timer has been created since the previous advance (a timer created before the call counts for the first one), until `until` completes, and then completes as `until` did: a fault or a cancellation of `until` is rethrown. Drives a reconnect backoff through any number of failed attempts. It counts every timer created on the provider, so use it on a provider the loop has to itself; and `step` must cover the loop's longest single wait, or the next timer is never created and the helper waits until the token is canceled. |
 | `AdvanceOnEachTimerUntilAsync<T>(Task<T> until, TimeSpan step, CancellationToken)` | The same for a task with a result, which it returns: `FakeLogRecord record = await time.AdvanceOnEachTimerUntilAsync(collector.WaitForLogAsync(filter, cancellationToken), step, cancellationToken);` |
 | `AdvanceUntilAsync(TimeSpan step, Func<bool> until, TimeSpan maxAdvance, CancellationToken)` | Advances in settled steps until `until` holds, for loops on a periodic timer; throws `TimeoutException` after `maxAdvance` of fake time. `until` runs right after each step, and a periodic timer gives no sign that its loop is waiting again: a loop that awaits other work after each tick falls behind, and a `PeriodicTimer` that is not being awaited merges the ticks it missed. So base `until` on what the ticks themselves do, such as `TimerFireCount`, or wait for the loop's own signal after each `Advance`. |
@@ -390,8 +398,7 @@ public async Task Heartbeat_beats_once_per_interval_and_stops_cleanly(Cancellati
     await service.StartAsync(cancellationToken);
     await Assert.That(time).HasTimerScheduledEventually(TimeSpan.FromSeconds(1), cancellationToken);
 
-    await time.AdvanceAndSettleAsync(TimeSpan.FromSeconds(1), cancellationToken);
-    await time.AdvanceAndSettleAsync(TimeSpan.FromSeconds(1), cancellationToken);
+    await time.AdvanceAndSettleAsync(TimeSpan.FromSeconds(1), times: 2, cancellationToken);
     await Assert.That(service.Beats).IsEqualTo(2);   // both steps completed, no sleep
 
     await service.StopAsync(cancellationToken);
@@ -403,7 +410,7 @@ public async Task Heartbeat_beats_once_per_interval_and_stops_cleanly(Cancellati
 
 The settle counts every timer the provider sees, not only those of the woken loops: when other code creates or re-arms timers on the same provider during the settle, it can return before a woken loop has finished its step. Use it when the loops you advance are the only code arming timers on the provider; otherwise wait for the loop's own outcome, for example `WaitUntilAsync` on its state.
 
-The waits behind these helpers are public on every `ObservableTimeProvider`: `WaitForTimersCreatedAsync(count, cancellationToken)`, `WaitForTimersDisposedAsync(count, cancellationToken)`, and `WaitUntilAsync(condition, cancellationToken)` re-check on each timer change, with the token as the only bound. `TimersCreatedCount` and `TimersDisposedCount` never go down, unlike `ActiveTimerCount`, so, when the loop is the only code creating timers on the provider, "the loop armed its second backoff" is `WaitForTimersCreatedAsync(2, cancellationToken)`. With other timer users on the same provider, wait for something only the loop does, such as its backoff's due time with `HasTimerScheduledEventually(dueTime, cancellationToken)`. A creation is signaled only once the inner provider has scheduled the timer, and a schedule change only once the inner timer carries it, so an advance right after the wait is never too early for that timer. The wait confirms the creation or change, not that the timer is still pending: a one-shot timer that fired as it was created (a zero due time), or a disabled timer, does not fire on the advance; a periodic timer that fired as it was created fires again after its period.
+The waits behind these helpers are public on every `ObservableTimeProvider`: `WaitForTimersCreatedAsync(count, cancellationToken)`, `WaitForTimersDisposedAsync(count, cancellationToken)`, `StartAndWaitForTimersCreatedAsync(start, count, cancellationToken)` *(v0.13.0+)*, and `WaitUntilAsync(condition, cancellationToken)` re-check on each timer change, with the token as the only bound. `TimersCreatedCount` and `TimersDisposedCount` never go down, unlike `ActiveTimerCount`, so, when the loop is the only code creating timers on the provider, "the loop armed its second backoff" is `WaitForTimersCreatedAsync(2, cancellationToken)`. With other timer users on the same provider, wait for something only the loop does, such as its backoff's due time with `HasTimerScheduledEventually(dueTime, cancellationToken)`. A creation is signaled only once the inner provider has scheduled the timer, and a schedule change only once the inner timer carries it, so an advance right after the wait is never too early for that timer. The wait confirms the creation or change, not that the timer is still pending: a one-shot timer that fired as it was created (a zero due time), or a disabled timer, does not fire on the advance; a periodic timer that fired as it was created fires again after its period.
 
 #### Advancing until a task completes
 
@@ -459,6 +466,27 @@ async Task ConnectedAsync() =>
 
 If the record does not come, the call fails with `WillLog`'s message, because `AdvanceOnEachTimerUntilAsync` observes the task.
 
+#### Waiting for an operation's own timers
+
+`TimersCreatedCount` counts every timer since the provider was created, so a test that waits for the timer of one operation, after others ran, reads the count first and adds to it. `StartAndWaitForTimersCreatedAsync` starts the operation and counts from there:
+
+```csharp
+var client = new ReconnectingClient(time);   // waits Task.Delay(backoff, timeProvider, ct) between attempts
+
+// Start the connect, and wait until its first backoff timer exists: other timers on the provider do not count.
+Task connect = await time.StartAndWaitForTimersCreatedAsync(() => client.ConnectAsync(cancellationToken), 1, cancellationToken);
+await Assert.That(connect.IsCompleted).IsFalse();
+time.Advance(TimeSpan.FromSeconds(30));
+```
+
+The call returns the operation's task, still running, as a `Task` also when the operation has a result: keep the `Task<T>` in a variable of your own, assigned in the delegate, or cast the returned task to read it. Await it after the advance, or assert on it directly, as in `await Assert.That(connect).Throws<GiveUpException>()` (with `VSTHRD003` enabled, a lambda that awaits the task, `async () => await connect`, is reported; passing the task is not). The operation is observed while the call waits: when it fails before its timers exist, the call throws its exception; when it completes without them, an `InvalidOperationException` says how many it created. Either way the test fails at once instead of waiting for its own timeout. The count is the provider's, so a timer that other code creates meanwhile counts too.
+
+When the loops are already running, wait for their timers and advance in one call:
+
+```csharp
+await time.AdvanceWhenTimersCreatedAsync(1, TimeSpan.FromMinutes(1), cancellationToken);   // the loop's first wait exists, then advance
+```
+
 #### When the token ends a wait
 
 The token is the only bound of these waits. When it ends one, the `OperationCanceledException` says what the wait saw, so a test that its `[Timeout]` cancels still reports why; TUnit shows the message with the timeout:
@@ -475,7 +503,15 @@ Advanced 3 time(s) by 00:00:01, 00:00:03 in total (clock now 2026-01-01T00:00:03
 Advanced 1 time(s) by 00:00:01, 00:00:01 in total (clock now 2026-01-01T00:00:01.0000000+00:00): the last advance fired 1 one-shot timer(s), but only 0 timer(s) were armed (created with a due time, or re-armed with Change; moving a pending timer is not an arm) before the wait was canceled. A loop that ends after its timer fires arms no new one; for a periodic timer use AdvanceUntilAsync.
 ```
 
-`WaitForTimersDisposedAsync` reports its count the same way, and `AdvanceUntilAsync` reports its advances in both its `TimeoutException` and its cancellation. `WaitUntilAsync` cannot describe an arbitrary condition, so its cancellation carries no description.
+```text
+Waited for 3 timer(s) created before advancing by 00:00:00.1010000, but 1 timer(s) were created before the wait was canceled; the clock did not move.
+```
+
+```text
+Waited for 1 timer(s) created after the operation started, but 0 timer(s) were created before the wait was canceled; the operation is still running.
+```
+
+`WaitForTimersDisposedAsync` reports its count the same way, `AdvanceAndSettleAsync(delta, times, ct)` its advances, and `AdvanceUntilAsync` its advances in both its `TimeoutException` and its cancellation. `WaitUntilAsync` cannot describe an arbitrary condition, so its cancellation carries no description.
 
 #### Bounding one wait
 
@@ -592,6 +628,135 @@ For tests that need to surface the measured elapsed even on the success path, th
 
 ---
 
+## Analyzers
+
+The TimeAssertions package ships analyzers with six rules for test code, so a project that references TimeAssertions.TUnit gets them too. Two are warnings, for code that is wrong wherever it appears. The others are information, for advice that depends on what the test does: the IDE shows them, the build output does not, and they never break a build that treats warnings as errors. Raise a rule in `.editorconfig` to enforce it (see [Configuring the rules](#configuring-the-rules)). Each diagnostic links to its section below.
+
+| Rule | Severity | Reports |
+|---|---|---|
+| [`TIMEA001`](#timea001) | Info | A real-time wait: `Thread.Sleep`, or `Task.Delay` without a `TimeProvider` |
+| [`TIMEA002`](#timea002) | Warning | A real-time wait in a method that moves a fake clock |
+| [`TIMEA003`](#timea003) | Info | A wall-clock read: `DateTime.Now`, `UtcNow` or `Today`, `DateTimeOffset.Now` or `UtcNow` |
+| [`TIMEA004`](#timea004) | Warning | A fake clock moved inside a poll |
+| [`TIMEA005`](#timea005) | Info | A duration measured with a `Stopwatch` passed to `Assert.That` |
+| [`TIMEA006`](#timea006) | Info, off by default | `TimeProvider.System` in a unit test project |
+
+The package is for test projects only, so the rules read every file of a project that references it; generated code is left out. No rule has a code fix: what replaces a real-time wait depends on what it waited for, and moving an advance out of a poll changes what the test does.
+
+### TIMEA001
+
+**Real-time wait in test code** (Info). Reports `Thread.Sleep`, and `Task.Delay` without a `TimeProvider`. Exempt are only a delay that waits for nothing or that only its token ends: a constant `0` or `-1`, `TimeSpan.Zero`, `Timeout.Infinite` and `Timeout.InfiniteTimeSpan`; another way to write zero, such as `TimeSpan.FromMilliseconds(0)`, is reported. A real-time wait costs its full duration on every run, and on a loaded machine it is still a guess.
+
+What to write instead:
+
+- Code that simulates the code under test, such as a fake that answers after a latency, waits on the `TimeProvider` the test controls: `Task.Delay(latency, timeProvider, cancellationToken)`.
+- A test that waits for an effect waits for the effect itself: an `*Eventually` timer assertion for timer state, an [advance helper](#driving-timer-loops-without-real-time) for a loop on the fake clock, TUnit's `Eventually` for anything else.
+
+Left alone: `Task.Delay` with any `TimeProvider`, `TimeProvider.System` included (an explicit choice where a test talks to a real system), and the bounds `WaitAsync(timeout, ...)`, `new CancellationTokenSource(timeout)` and `CancelAfter`. A `Task.Delay` given to `Task.WhenAny` together with at least one other task that is not itself a `Task.Delay` is a bound too: the code waits for the other task, at most that long. It counts as an argument (`Task.WhenAny(work, Task.Delay(timeout))`) or as an element of an array (`new[] { work, Task.Delay(timeout) }`) or a collection expression (`[work, Task.Delay(timeout)]`) given to it. Reported are a delay given to `Task.WhenAny` alone (`Task.WhenAny(Task.Delay(5000))`) or only with other delays (`Task.WhenAny(Task.Delay(50), Task.Delay(100))`), both plain waits, and one in a `List<Task>` or another collection, or held in a variable first. `work.WaitAsync(timeout, cancellationToken)` says the same as the bound more clearly, and throws a `TimeoutException` instead of returning the delay. A source that has to take real time, such as the slow operation of a `WithinTimeBudget` test, is what the rule leaves at information for. A real-time wait in a method that also moves a fake clock is `TIMEA002` instead.
+
+Not followed: `Thread.Sleep` and `Task.Delay` used as a method group, such as `delays.Select(Task.Delay)`.
+
+The rule has no code fix that passes the `TimeProvider` in scope. Meziantou.Analyzer's MA0166 offers that fix, and in a test method the provider in scope is usually the test's own fake clock: a test that waits on the clock it advances itself waits forever.
+
+### TIMEA002
+
+**Real-time wait in a method that moves a fake clock** (Warning). Reports a real-time wait (as `TIMEA001`, and also `Task.Delay` on `TimeProvider.System`) in a method, its lambdas and local functions included, that also moves a fake clock: `Advance`, `SetUtcNow` or `AdjustTime` of a `FakeTimeProvider`, or `Advance`, `SetUtcNow` or an advance helper of an `ObservableFakeTimeProvider`. The order does not matter: a wait after an advance hopes that the woken code has run, a wait before one hopes that the loop has reached its wait.
+
+```csharp no-compile
+// Reported: real time to let the work of a fake-time advance drain.
+fakeTime.Advance(TimeSpan.FromMinutes(2));
+await Task.Delay(50, cancellationToken);
+```
+
+Wait for the event instead:
+
+```csharp
+await time.AdvanceAndSettleAsync(TimeSpan.FromMinutes(2), cancellationToken);              // the woken loop armed its next timer
+await time.AdvanceWhenTimersCreatedAsync(1, TimeSpan.FromMinutes(2), cancellationToken);   // the loop reached its wait first
+```
+
+Do not pass the fake clock to the wait (`Task.Delay(50, fakeTime, cancellationToken)`), as MA0166 suggests when the fake clock is in scope: the test would wait for an advance that only the test can make. That is also why the rule has no code fix.
+
+Left alone: `Task.Delay(delay, fakeClock, cancellationToken)` (code under test simulated on the fake clock, started and then advanced), a `Task.Delay` given to `Task.WhenAny` with another task that is not a `Task.Delay`, with or without a provider (a bound, as in `TIMEA001`; prefer `WaitAsync(timeout, ...)`), a method that only creates or reads a fake clock (`TIMEA001` then), and a move in another member, such as a hook.
+
+Not followed: a wait or a clock move through a method group or a delegate, such as `delays.Select(Task.Delay)` or `Action<TimeSpan> advance = fakeTime.Advance;`, whose calls are not seen as calls of those methods.
+
+### TIMEA003
+
+**Wall-clock read in test code** (Info). Reports `DateTime.Now`, `DateTime.UtcNow`, `DateTime.Today`, `DateTimeOffset.Now` and `DateTimeOffset.UtcNow`. A value read from the wall clock differs on every run, and a fake clock in the same test does not move it. Read the time from a `TimeProvider`: the fake clock in a unit test, `TimeProvider.System.GetUtcNow()` where the test talks to a real system.
+
+Left alone: reads through a `TimeProvider`, `Stopwatch.GetTimestamp()`, `Environment.TickCount64`, and a `nameof`. A fake clock started at the current time (`new FakeTimeProvider(DateTimeOffset.UtcNow)`) is reported: a fixed start makes a failure reproducible.
+
+### TIMEA004
+
+**Fake clock moved inside a poll** (Warning). A poll evaluates its delegate again until it passes, so a clock moved inside it moves once per retry, and how far it moves depends on the speed of the machine. Reports a call that moves a fake clock (as in `TIMEA002`) inside:
+
+- the delegate given to `Assert.That(...)` when TUnit's `Eventually` or `WaitsFor` is called on it, and their assertion builder;
+- the condition of `SpinWait.SpinUntil`;
+- the condition of `WaitUntilAsync` and the `until` of `AdvanceUntilAsync`.
+
+A call there to a method of the same file whose body moves a fake clock is reported at that call.
+
+```csharp no-compile
+// Reported: the clock moves once per retry.
+await Assert.That(() => { fakeTime.Advance(TimeSpan.FromSeconds(1)); return service.Beats; })
+    .Eventually(beats => beats.IsEqualTo(3), TimeSpan.FromSeconds(5), cancellationToken: cancellationToken);
+```
+
+Move the clock once, before the poll, or let a helper advance on the code's own timers: `AdvanceOnEachTimerUntilAsync(task, step, ct)`, or `AdvanceUntilAsync(step, until, maxAdvance, ct)` for a periodic timer.
+
+Left alone: a clock read in a poll (`() => time.TimerFireCount`) and an advance before or after it. Not followed: a method of another file, a delegate held in a variable, and an `Assert.That` source built outside the poll's own expression.
+
+### TIMEA005
+
+**Stopwatch duration asserted** (Info). Reports the value of TUnit's `Assert.That(...)` when it is a duration measured with `Stopwatch.Elapsed`, `ElapsedMilliseconds` or `ElapsedTicks`, `Stopwatch.GetElapsedTime(...)` or `TimeProvider.System.GetElapsedTime(...)`: the read itself, through a conversion, a member of the `TimeSpan` (`stopwatch.Elapsed.TotalMilliseconds`) or an operator (`stopwatch.Elapsed < budget`), returned by the asserted lambda itself (not by a lambda inside it), or held by a local of the same method whose last value before the read is one, also one added with a compound assignment (`total += stopwatch.Elapsed`) or assigned inside the asserted lambda.
+
+```csharp no-compile
+// Reported.
+var stopwatch = Stopwatch.StartNew();
+var result = await asyncOp;
+await Assert.That(stopwatch.ElapsedMilliseconds).IsLessThan(500);
+```
+
+For an upper bound, put the budget on the assertion of the operation; a failure then says by how much it was overrun:
+
+```csharp
+await Assert.That(asyncOp).IsEqualTo(expectedResult).And.WithinTimeBudget(TimeSpan.FromMilliseconds(500));
+```
+
+For a lower bound ("it waits 5 s before it retries"), assert what the code scheduled on a fake clock, such as `HasTimerScheduled(TimeSpan.FromSeconds(5))`. The rule is information, not a warning, because a budget measures real time too.
+
+Left alone: a value that only takes a read as an argument of a call or a constructor (`new Outcome(items, stopwatch.Elapsed)`, `Math.Round(...)`) or in an interpolated string (`$"took {stopwatch.ElapsedMilliseconds} ms"`), a local whose later value is another one, a `Stopwatch` written to output or a log, a duration stored in a field, the elapsed time of a fake clock, and a property of another type named like elapsed time.
+
+### TIMEA006
+
+**`TimeProvider.System` in a unit test** (Info, off by default). A unit test drives the code under test on a fake clock; an integration test that talks to a real system needs the system clock. Whether a project is a unit test project is the project's to say, so the rule stays off until its `.editorconfig` turns it on (see [Configuring the rules](#configuring-the-rules)). It then reports every use of `TimeProvider.System`: injected into the code under test, read (`TimeProvider.System.GetUtcNow()`), as a fallback (`timeProvider ?? TimeProvider.System`), or as the clock of a `Task.Delay`, a real delay in a unit test. For that delay the message advises waiting for the effect instead: passing the fake clock to it would make a test that advances the clock itself wait forever.
+
+Left alone: the bounds of the test's own waits, as [Keeping the test's own timeouts off the observed clock](#keeping-the-tests-own-timeouts-off-the-observed-clock-ma0166) recommends (`WaitAsync(timeout, TimeProvider.System, ct)`, `new CancellationTokenSource(timeout, TimeProvider.System)`, and a `Task.Delay` given to `Task.WhenAny` with another task that is not a `Task.Delay`), the provider of a `Task.Delay` that `TIMEA002` reports (in a method that moves a fake clock), a value or expected value of a TUnit assertion (`IsSameReferenceAs(TimeProvider.System)`), and a `nameof`.
+
+### Configuring the rules
+
+The severities go in the `.editorconfig` of the test projects, as for any analyzer:
+
+```ini
+# Every test project: no real-time waits or wall-clock reads.
+[tests/**.cs]
+dotnet_diagnostic.TIMEA001.severity = error
+dotnet_diagnostic.TIMEA003.severity = error
+
+# Unit test projects only: no system clock in the code under test.
+[tests/*.UnitTests/**.cs]
+dotnet_diagnostic.TIMEA006.severity = warning
+```
+
+A single intended case, such as the real-time source of a timing-budget test, takes a `#pragma warning disable` of the rule around it, with a comment that says why.
+
+### Replacing a banned-symbols list
+
+A test project that bans `Thread.Sleep`, `Task.Delay` without a provider, and the wall-clock properties in a `BannedSymbols.txt` (BannedApiAnalyzers, RS0030) gets the same ban from `TIMEA001` and `TIMEA003` at severity `error`, with the reason and the replacement in the message, and `TIMEA002` adds the fake-clock case as a warning. Two differences: `TIMEA003` also reports `DateTime.Today`, and `TIMEA001` leaves `Task.Delay(delay, TimeProvider.System, ct)` alone as an explicit choice of the system clock, except in a method that moves a fake clock (`TIMEA002`); in a unit test project, `TIMEA006` reports it.
+
+---
+
 ## Cookbook: common patterns
 
 ### Production code accepts `TimeProvider`; tests inject `FakeTimeProvider`
@@ -653,10 +818,10 @@ What this pattern buys you:
 
 ### System clock `IsRecent` (no TimeProvider)
 
-`IsRecent`'s `TimeProvider` parameter is optional: when omitted, `TimeProvider.System` is used. Useful for end-to-end tests that don't run under a fake clock:
+`IsRecent`'s `TimeProvider` parameter is optional: when omitted, `TimeProvider.System` is used. Useful for end-to-end tests that don't run under a fake clock, for a value the code under test stamped with the system clock:
 
 ```csharp
-await Assert.That(DateTimeOffset.UtcNow).IsRecent(TimeSpan.FromSeconds(5));
+await Assert.That(timestamp).IsRecent(TimeSpan.FromSeconds(5));
 ```
 
 ### Snap to a specific moment
@@ -686,7 +851,7 @@ await Assert.That(() => collector.Count)
     .Eventually(a => a.IsGreaterThanOrEqualTo(1), TimeSpan.FromSeconds(1));  // polls every 10 ms
 ```
 
-When a timer drives the effect, wait for the timer instead (see [Driving timer loops without real time](#driving-timer-loops-without-real-time)):
+[`TIMEA002`](#timea002) reports such a wait in a method that moves a fake clock. When a timer drives the effect, wait for the timer instead (see [Driving timer loops without real time](#driving-timer-loops-without-real-time)):
 
 ```csharp
 await time.AdvanceAndSettleAsync(TimeSpan.FromMinutes(2), cancellationToken);   // the woken loop armed its next timer
@@ -729,7 +894,9 @@ With [Meziantou.Analyzer](https://github.com/meziantou/Meziantou.Analyzer), MA01
 await startup.WaitAsync(TimeSpan.FromSeconds(10), TimeProvider.System, cancellationToken);
 ```
 
-Pass `TimeProvider.System` for orchestration timeouts, or bound the wait with the test's `CancellationToken` alone.
+Pass `TimeProvider.System` for orchestration timeouts, or bound the wait with the test's `CancellationToken` alone. [`TIMEA006`](#timea006), when a unit test project enables it, leaves these bounds alone.
+
+MA0166 asks the same for a `Task.Delay` in a test: with a fake clock in scope it offers `Task.Delay(delay, fakeTime, cancellationToken)`, which waits for an advance that only the test could make, so the test waits until its timeout. Replace such a wait by a wait for its effect instead; [`TIMEA002`](#timea002) reports it in a method that moves the fake clock.
 
 ### Pinning the moment-graph of a multi-event sequence
 
@@ -861,6 +1028,7 @@ TestContext.Current!.OutputWriter.WriteLine($"steady-state: {elapsed.TotalMillis
 - **`WithinTimeBudget`, not `Within`.** TUnit core already uses `.Within(...)` for tolerance assertions, so a separate name avoids the overload collision and reads naturally after `.And`. It is generic in the source's value type: `.And.WithinTimeBudget(...)` and a value or delegate source infer it, while a `Task<T>` source (`Assert.That(task).WithinTimeBudget<int>(...)`) needs the type argument.
 - **`IsBeforeNow` / `IsAfterNow`, not `IsInPast` / `IsInFuture`.** TUnit core's versions use the system clock; ours take a `TimeProvider`. Distinct names make the mechanism obvious: use TUnit's for system-clock tests, ours for `FakeTimeProvider`-driven ones.
 - **`Microsoft.Extensions.TimeProvider.Testing` is propagated, not `PrivateAssets="all"`.** Consumers asserting on `FakeTimeProvider` need it in scope; making it transitive saves an explicit reference per test project. Since 0.10.0 the core depends on it too, because `ObservableFakeTimeProvider` owns a `FakeTimeProvider`. It is Microsoft's own MIT-licensed package from the same repository as the `TimeProvider` testing story.
+- **The analyzers ship inside the core package.** `TimeAssertions.Analyzers.dll` is in the TimeAssertions package under `analyzers/dotnet/cs`, versioned with the API it guards, and reaches a project that references only TimeAssertions.TUnit. It is built against Roslyn 4.12, below the compiler of the oldest supported SDK, so every compiler and IDE in use loads it. Warnings are kept to code that is wrong wherever it appears: a new warning in a minor release would break every build that treats warnings as errors.
 - **Waits are event-driven; bounds are real time.** `ObservableTimeProvider` sees every timer creation, change, fire, and disposal, so each wait re-checks its condition on the change itself and nothing polls. A `timeout` bounds a wait in real time on purpose: the provider's own clock is usually a fake one that moves only when the test advances it.
 
 ## Stability intent (pre-1.0)
@@ -870,6 +1038,7 @@ This is a 0.x release and the public API may evolve. Specifically:
 - **Additive changes** (new entry points, new shorthand wrappers, new tolerance overloads) ship in any patch / minor without breaking ApiCompat.
 - **Breaking changes** to existing signatures bump the minor version (0.X.0) and are called out in the [CHANGELOG](CHANGELOG.md).
 - **`PackageValidationBaselineVersion`** is pinned to the previous shipped version starting from 0.1.1, so ApiCompat breakage is caught at pack time.
+- **Analyzer rules** keep their IDs. A new rule ships as information unless it reports code that is wrong wherever it appears, and a rule's default severity rises only in a minor release, named in the [CHANGELOG](CHANGELOG.md).
 
 The 1.0 milestone signals API stability: see [Limitations and future work](#limitations-and-future-work) for what's still being designed.
 

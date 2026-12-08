@@ -21,7 +21,7 @@ dotnet add package TimeAssertions.TUnit
 
 `TimeAssertions` (the framework-agnostic core) and `Microsoft.Extensions.TimeProvider.Testing` come transitively. **Requirements:** TUnit 1.90.6 or later, .NET 10 or .NET 11.
 
-The source-generated entry points (`HasAdvancedExactly`, `HasAdvancedApproximately`, `HasUtcNow`, `HasUtcNowApproximately`, `IsRecent`, `IsBeforeNow`, `IsAfterNow`, `WithinTimeBudget`, `WithinTimeBudgetCapturing`, `WasInvokedAtMostOncePer`, `HasNoActiveTimers`, `HasActiveTimerCount`, `HasActiveTimers`, `HasAtLeastActiveTimerCount`, `HasNoActiveTimersEventually`, `HasActiveTimerCountEventually`, `HasAtLeastActiveTimerCountEventually`, `HasAtMostActiveTimerCountEventually`, `HasActiveTimersEventually`, `HasNextTimerDueApproximately`, `HasPendingTimerDueWithin`, `HasTimerScheduled`, `HasNoTimerScheduled`, `HasTimerScheduledEventually`, `HasTimerFiredCount`, `HasNoTimerFired`, `HasTimerFiredAtLeast`) auto-import via `TUnit.Assertions.Extensions`. Add the following to a `GlobalUsings.cs` in your test project for the call-site and `FakeTimeProvider` namespaces:
+The source-generated entry points (`HasAdvancedExactly`, `HasAdvancedApproximately`, `HasUtcNow`, `HasUtcNowApproximately`, `IsRecent`, `IsBeforeNow`, `IsAfterNow`, `WithinTimeBudget`, `WithinTimeBudgetCapturing`, `WasInvokedAtMostOncePer`, `HasNoActiveTimers`, `HasActiveTimerCount`, `HasActiveTimers`, `HasAtLeastActiveTimerCount`, `HasAtMostActiveTimerCount`, `HasNoActiveTimersEventually`, `HasActiveTimerCountEventually`, `HasAtLeastActiveTimerCountEventually`, `HasAtMostActiveTimerCountEventually`, `HasActiveTimersEventually`, `HasNextTimerDueApproximately`, `HasPendingTimerDueWithin`, `HasTimerScheduled`, `HasNoTimerScheduled`, `HasTimerScheduledEventually`, `HasTimerFiredCount`, `HasNoTimerFired`, `HasTimerFiredAtLeast`) auto-import via `TUnit.Assertions.Extensions`. Add the following to a `GlobalUsings.cs` in your test project for the call-site and `FakeTimeProvider` namespaces:
 
 ```csharp
 global using Microsoft.Extensions.Time.Testing;
@@ -66,12 +66,13 @@ Samples take the test method's own `CancellationToken` parameter; `TestContext.C
 | `WasInvokedAtMostOncePer(this IReadOnlyList<DateTimeOffset>, TimeSpan interval)` | Rate-limit assertion on a recorded invocation log: every consecutive gap is at least `interval` (added in v0.5.0) |
 | `HasNoActiveTimers()` / `HasActiveTimerCount(int)` on `ObservableTimeProvider` | Timer-leak assertions: no undisposed timers / exact active-timer count, naming each survivor by its schedule on failure (added in v0.6.0) |
 | `HasActiveTimers()` / `HasAtLeastActiveTimerCount(int)` on `ObservableTimeProvider` | Positive-count assertions: at least one / at least `count` active timers, for a lower bound rather than an exact count (added in v0.7.0) |
+| `HasAtMostActiveTimerCount(int)` on `ObservableTimeProvider` | The upper bound: at most `count` active timers, naming each on failure (added in v0.13.0) |
 | `HasNoActiveTimersEventually(...)` / `HasActiveTimerCountEventually(int, ...)` on `ObservableTimeProvider` | Wait until the active count reaches zero / a target count, for the asynchronous disposal race a synchronous check cannot see (added in v0.7.0; event-driven since v0.10.0: the count is re-checked on each timer change, bounded by the token or a real-time `timeout`; since v0.11.0 a canceled wait names the timers) |
 | `HasAtLeastActiveTimerCountEventually(int, ...)` / `HasAtMostActiveTimerCountEventually(int, ...)` / `HasActiveTimersEventually(...)` on `ObservableTimeProvider` | Wait for a lower bound / an upper bound / at least one active timer (added in v0.8.0; event-driven since v0.10.0) |
 | `HasNextTimerDueApproximately(TimeSpan, TimeSpan)` / `HasPendingTimerDueWithin(TimeSpan, TimeSpan)` on `ObservableTimeProvider` | Pending-timer due-time assertions: inspect the next scheduled timer's due time without advancing the clock, within a tolerance or an inclusive range (added in v0.6.0) |
 | `HasTimerFiredCount(int)` / `HasNoTimerFired()` / `HasTimerFiredAtLeast(int)` on `ObservableTimeProvider` | Timer-fire assertions: how many times timer callbacks ran in total, cumulative and surviving disposal (added in v0.9.0) |
 | `HasTimerScheduled(TimeSpan, int atLeast = 1)` / `HasNoTimerScheduled()` / `HasTimerScheduledEventually(TimeSpan, ...)` on `ObservableTimeProvider` | Due-time assertions: find a timer by the due time the code passed, among any number of timers; assert nothing is scheduled; wait until a timer (or `atLeast` timers) carries the due time (added in v0.10.0) |
-| `ObservableFakeTimeProvider` (core) | One object to inject, advance, and assert on: `AdvanceAndSettleAsync`, `AdvanceOnEachTimerUntilAsync`, and `AdvanceUntilAsync` drive timer loops without real time (added in v0.10.0). Since v0.11.0 `AdvanceOnEachTimerUntilAsync` completes as its task did, rethrowing a fault, and its `Task<T>` form returns the result |
+| `ObservableFakeTimeProvider` (core) | One object to inject, advance, and assert on: `AdvanceAndSettleAsync`, `AdvanceOnEachTimerUntilAsync`, and `AdvanceUntilAsync` drive timer loops without real time (added in v0.10.0). Since v0.11.0 `AdvanceOnEachTimerUntilAsync` completes as its task did, rethrowing a fault, and its `Task<T>` form returns the result. Since v0.13.0 `AdvanceWhenTimersCreatedAsync` and `AdvanceAndSettleWhenTimersCreatedAsync` advance once the loops have created their timers, `AdvanceAndSettleAsync(delta, times, ct)` settles several steps in a row, and `StartAndWaitForTimersCreatedAsync` waits for the timers of an operation it starts |
 
 ## Failure diagnostics
 
@@ -89,6 +90,21 @@ at Assert.That(time).HasNoActiveTimers()
 When the test's token ends a wait, the cancellation says what the wait saw, for example `Waited for 3 timer(s) created, but 1 timer(s) were created before the wait was canceled.`
 
 [Full failure-diagnostics example, design notes, stability intent, and roadmap on GitHub.](https://github.com/JohnVerheij/TimeAssertions.TUnit#failure-diagnostics)
+
+## Analyzers
+
+`TimeAssertions`, which this package brings, ships analyzers with six rules for test code (since v0.13.0). Warnings for code that is wrong wherever it appears, information for advice; raise a rule in `.editorconfig` to enforce it.
+
+| Rule | Severity | Reports |
+|---|---|---|
+| `TIMEA001` | Info | A real-time wait: `Thread.Sleep`, or `Task.Delay` without a `TimeProvider` |
+| `TIMEA002` | Warning | A real-time wait in a method that moves a fake clock |
+| `TIMEA003` | Info | A wall-clock read: `DateTime.Now`, `UtcNow` or `Today`, `DateTimeOffset.Now` or `UtcNow` |
+| `TIMEA004` | Warning | A fake clock moved inside a poll (`Eventually`, `WaitsFor`, `SpinUntil`, `WaitUntilAsync`, `AdvanceUntilAsync`) |
+| `TIMEA005` | Info | A duration measured with a `Stopwatch` passed to `Assert.That` |
+| `TIMEA006` | Info, off by default | `TimeProvider.System` in a unit test project |
+
+[What each rule reports, what it leaves alone, and the fix.](https://timeassertions.dev/#analyzers)
 
 ## Family
 

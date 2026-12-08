@@ -15,6 +15,7 @@
     <ModulePaths>
       <Include>
         <ModulePath>.*TimeAssertions\.dll$</ModulePath>
+        <ModulePath>.*TimeAssertions\.Analyzers\.dll$</ModulePath>
         <ModulePath>.*TimeAssertions\.TUnit\.dll$</ModulePath>
       </Include>
     </ModulePaths>

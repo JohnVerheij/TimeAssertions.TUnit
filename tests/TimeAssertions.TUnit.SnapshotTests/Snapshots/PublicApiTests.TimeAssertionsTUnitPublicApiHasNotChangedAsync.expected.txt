@@ -15,6 +15,9 @@ namespace TUnit.Assertions.Extensions
         public static TUnit.Assertions.Extensions.ObservableTimeProvider_HasAtLeastActiveTimerCount_Int_Assertion HasAtLeastActiveTimerCount<TActual>(this TUnit.Assertions.Core.IAssertionSource<TActual> source, int count, [System.Runtime.CompilerServices.CallerArgumentExpression("count")] string? countExpression = null)
             where TActual : TimeAssertions.ObservableTimeProvider { }
         [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2091", Justification="Generic type parameter is only used for property access, not instantiation")]
+        public static TUnit.Assertions.Extensions.ObservableTimeProvider_HasAtMostActiveTimerCount_Int_Assertion HasAtMostActiveTimerCount<TActual>(this TUnit.Assertions.Core.IAssertionSource<TActual> source, int count, [System.Runtime.CompilerServices.CallerArgumentExpression("count")] string? countExpression = null)
+            where TActual : TimeAssertions.ObservableTimeProvider { }
+        [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2091", Justification="Generic type parameter is only used for property access, not instantiation")]
         public static TUnit.Assertions.Extensions.ObservableTimeProvider_HasNextTimerDueApproximately_TimeSpan_TimeSpan_Assertion HasNextTimerDueApproximately<TActual>(this TUnit.Assertions.Core.IAssertionSource<TActual> source, System.TimeSpan expected, System.TimeSpan tolerance, [System.Runtime.CompilerServices.CallerArgumentExpression("expected")] string? expectedExpression = null, [System.Runtime.CompilerServices.CallerArgumentExpression("tolerance")] string? toleranceExpression = null)
             where TActual : TimeAssertions.ObservableTimeProvider { }
         [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2091", Justification="Generic type parameter is only used for property access, not instantiation")]
@@ -172,6 +175,12 @@ namespace TUnit.Assertions.Extensions
         protected override System.Threading.Tasks.Task<TUnit.Assertions.Core.AssertionResult> CheckAsync(TUnit.Assertions.Core.EvaluationMetadata<TimeAssertions.ObservableTimeProvider> metadata) { }
         protected override string GetExpectation() { }
     }
+    public sealed class ObservableTimeProvider_HasAtMostActiveTimerCount_Int_Assertion : TUnit.Assertions.Core.Assertion<TimeAssertions.ObservableTimeProvider>
+    {
+        public ObservableTimeProvider_HasAtMostActiveTimerCount_Int_Assertion(TUnit.Assertions.Core.AssertionContext<TimeAssertions.ObservableTimeProvider> context, int count) { }
+        protected override System.Threading.Tasks.Task<TUnit.Assertions.Core.AssertionResult> CheckAsync(TUnit.Assertions.Core.EvaluationMetadata<TimeAssertions.ObservableTimeProvider> metadata) { }
+        protected override string GetExpectation() { }
+    }
     public sealed class ObservableTimeProvider_HasNextTimerDueApproximately_TimeSpan_TimeSpan_Assertion : TUnit.Assertions.Core.Assertion<TimeAssertions.ObservableTimeProvider>
     {
         public ObservableTimeProvider_HasNextTimerDueApproximately_TimeSpan_TimeSpan_Assertion(TUnit.Assertions.Core.AssertionContext<TimeAssertions.ObservableTimeProvider> context, System.TimeSpan expected, System.TimeSpan tolerance) { }
@@ -245,6 +254,8 @@ namespace TimeAssertions.TUnit
         public static TUnit.Assertions.Core.AssertionResult HasActiveTimers(this TimeAssertions.ObservableTimeProvider value) { }
         [TUnit.Assertions.Attributes.GenerateAssertion(ExpectationMessage="to have at least {count} active timer(s)", InlineMethodBody=false)]
         public static TUnit.Assertions.Core.AssertionResult HasAtLeastActiveTimerCount(this TimeAssertions.ObservableTimeProvider value, int count) { }
+        [TUnit.Assertions.Attributes.GenerateAssertion(ExpectationMessage="to have at most {count} active timer(s)", InlineMethodBody=false)]
+        public static TUnit.Assertions.Core.AssertionResult HasAtMostActiveTimerCount(this TimeAssertions.ObservableTimeProvider value, int count) { }
         [TUnit.Assertions.Attributes.GenerateAssertion(ExpectationMessage="to have the next timer due in approximately {expected} within tolerance {toleranc" +
             "e}", InlineMethodBody=false)]
         public static TUnit.Assertions.Core.AssertionResult HasNextTimerDueApproximately(this TimeAssertions.ObservableTimeProvider value, System.TimeSpan expected, System.TimeSpan tolerance) { }

@@ -11,8 +11,8 @@
     <IsPackable>true</IsPackable>
     <PackageId>TimeAssertions.TUnit</PackageId>
     <ProductName>TimeAssertions.TUnit</ProductName>
-    <Version>0.12.0</Version>
-    <PackageValidationBaselineVersion>0.11.1</PackageValidationBaselineVersion>
+    <Version>0.13.0</Version>
+    <PackageValidationBaselineVersion>0.12.0</PackageValidationBaselineVersion>
     <Authors>John Verheij</Authors>
     <Copyright>Copyright (c) 2026 John Verheij</Copyright>
     <Description>TUnit-native fluent time-assertion DSL on FakeTimeProvider plus assertion-level timing budget chain extensions via [AssertionExtension]. Provides Assert.That(fakeTime).HasAdvancedExactly(...) / HasAdvancedApproximately(...) / HasUtcNow(...) / HasUtcNowApproximately(...), Assert.That(timestamp).IsRecent(...) / IsBeforeNow(...) / IsAfterNow(...), the cross-cutting Assert.That(value).IsX().And.WithinTimeBudget(TimeSpan) / WithinTimeBudgetCapturing(TimeSpan, Action&lt;TimeSpan&gt;) on any TUnit assertion chain, and timer assertions on an ObservableTimeProvider: leaks (HasNoActiveTimers), fires (HasTimerFiredCount), schedules (HasTimerScheduled), and event-driven waits (HasNoActiveTimersEventually, HasTimerScheduledEventually) that react to each timer change instead of polling. Composes with sibling assertion packages without a binary dependency. AOT-compatible, trimmable, no reflection.</Description>
@@ -76,8 +76,10 @@
 
   <ItemGroup>
     <!-- Framework-agnostic core lives in the TimeAssertions package. The ProjectReference
-         is rewritten to a PackageReference on TimeAssertions at pack time. -->
-    <ProjectReference Include="../TimeAssertions/TimeAssertions.csproj" />
+         is rewritten to a PackageReference on TimeAssertions at pack time. PrivateAssets leaves analyzers out of the
+         default (contentfiles;analyzers;build), so the dependency does not exclude the core's analyzers and they reach
+         a project that references only TimeAssertions.TUnit; build stays private, as before. -->
+    <ProjectReference Include="../TimeAssertions/TimeAssertions.csproj" PrivateAssets="contentfiles;build" />
   </ItemGroup>
 
   <ItemGroup>

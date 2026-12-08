@@ -1,0 +1,196 @@
+using System.Threading;
+using System.Threading.Tasks;
+using TimeAssertions.Analyzers;
+
+namespace TimeAssertions.Tests.Analyzers;
+
+/// <summary>Tests for <see cref="ClockMovedInPollAnalyzer"/> (<c>TIMEA004</c>, warning).</summary>
+[Category("Smoke")]
+[Timeout(30_000)]
+internal sealed class ClockMovedInPollAnalyzerTests
+{
+    /// <summary>A clock moved in the source or the assertion builder of TUnit's <c>Eventually</c> and <c>WaitsFor</c>,
+    /// with a block, an expression or an async lambda, or through a method of the same file, is reported at the move.</summary>
+    [Test]
+    public Task MovesInTUnitPolls_AreWarnings(CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyAsync(new ClockMovedInPollAnalyzer(), [AnalyzerHarness.Usings + """
+            public class Polls
+            {
+                private static readonly TimeSpan Limit = TimeSpan.FromSeconds(1);
+
+                [Test]
+                public async Task Test(CancellationToken ct)
+                {
+                    var clock = new FakeTimeProvider();
+                    var time = new ObservableFakeTimeProvider();
+                    var count = 0;
+                    await Assert.That(() => { {|TIMEA004:clock.Advance(TimeSpan.FromSeconds(1))|}; return count; })
+                        .Eventually(a => a.IsEqualTo(1), Limit, cancellationToken: ct);
+                    await Assert.That(() => {|TIMEA004:AdvanceAndRead(clock)|}).WaitsFor(a => a.IsTrue(), Limit, cancellationToken: ct);
+                    await Assert.That(async () => { await {|TIMEA004:time.AdvanceAndSettleAsync(TimeSpan.FromSeconds(1), ct)|}; return count; })
+                        .Eventually(a => a.IsEqualTo(1), Limit, cancellationToken: ct);
+                    await Assert.That(() => count)
+                        .Eventually(a => { {|TIMEA004:clock.SetUtcNow(clock.GetUtcNow().AddSeconds(1))|}; return a.IsEqualTo(1); }, Limit, cancellationToken: ct);
+                    await Assert.That({|TIMEA004:AdvanceAndRead|}).Eventually(a => a.IsTrue(), Limit, cancellationToken: ct);
+                }
+
+                private static bool AdvanceAndRead(FakeTimeProvider clock)
+                {
+                    clock.Advance(TimeSpan.FromSeconds(1));
+                    return true;
+                }
+
+                private static bool AdvanceAndRead()
+                {
+                    new FakeTimeProvider().Advance(TimeSpan.FromSeconds(1));
+                    return true;
+                }
+            }
+            """], cancellationToken);
+
+    /// <summary>A clock moved in the condition of <c>SpinWait.SpinUntil</c>, <c>WaitUntilAsync</c> or
+    /// <c>AdvanceUntilAsync</c> is reported.</summary>
+    [Test]
+    public Task MovesInOtherPolls_AreWarnings(CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyAsync(new ClockMovedInPollAnalyzer(), [AnalyzerHarness.Usings + """
+            public class Polls
+            {
+                [Test]
+                public async Task Test(CancellationToken ct)
+                {
+                    var time = new ObservableFakeTimeProvider();
+                    var step = TimeSpan.FromSeconds(1);
+                    _ = SpinWait.SpinUntil(() => { {|TIMEA004:time.Advance(step)|}; return true; }, step);
+                    await time.WaitUntilAsync(p => { {|TIMEA004:time.Advance(step)|}; return true; }, ct);
+                    await time.AdvanceUntilAsync(step, () => { {|TIMEA004:time.Fake.Advance(step)|}; return true; }, step, ct);
+                }
+            }
+            """], cancellationToken);
+
+    /// <summary>The polls that move no clock, and the code they call, for <see cref="NoMoveInAPoll_IsLeftAlone"/>.</summary>
+    private const string NoMove =
+        AnalyzerHarness.Usings + """
+        public interface IClock
+        {
+            void Tick();
+        }
+
+        public static class Other
+        {
+            public static bool SpinUntil(Func<bool> condition) => condition();
+            public static Task WaitUntilAsync(Func<bool> condition) => Task.FromResult(condition());
+            public static Task AdvanceUntilAsync(Func<bool> condition) => Task.FromResult(condition());
+            public static Task Eventually(Func<bool> condition) => Task.FromResult(condition());
+        }
+
+        public static class Sources
+        {
+            public static TUnit.Assertions.Core.IAssertionSource<int> Of(Func<int> value) => Assert.That(value);
+        }
+
+        public static class Assert2
+        {
+            public static TUnit.Assertions.Core.IAssertionSource<int> That(Func<int> value) => Assert.That(value);
+        }
+
+        public class Polls
+        {
+            private static readonly TimeSpan Limit = TimeSpan.FromSeconds(1);
+
+            [Test]
+            public async Task Test(IClock tick, CancellationToken ct)
+            {
+                var time = new ObservableFakeTimeProvider();
+                var count = 0;
+                time.Advance(TimeSpan.FromSeconds(1));
+                await Assert.That(() => time.TimerFireCount).Eventually(a => a.IsGreaterThanOrEqualTo(0L), Limit, cancellationToken: ct);
+                await Assert.That(() => { tick.Tick(); return count; }).Eventually(a => a.IsEqualTo(0), Limit, cancellationToken: ct);
+                await Assert.That(() => Helpers.Move(time)).Eventually(a => a.IsTrue(), Limit, cancellationToken: ct);
+                await Sources.Of(() => { time.Advance(Limit); return count; }).Eventually(a => a.IsEqualTo(0), Limit, cancellationToken: ct);
+                await Assert2.That(() => { time.Advance(Limit); return count; }).Eventually(a => a.IsEqualTo(0), Limit, cancellationToken: ct);
+                var source = Assert.That(() => { time.Advance(Limit); return count; });
+                await source.Eventually(a => a.IsEqualTo(0), Limit, cancellationToken: ct);
+                _ = Other.SpinUntil(() => { time.Advance(Limit); return true; });
+                await Other.WaitUntilAsync(() => { time.Advance(Limit); return true; });
+                await Other.AdvanceUntilAsync(() => { time.Advance(Limit); return true; });
+                await Other.Eventually(() => { time.Advance(Limit); return true; });
+                time.Advance(TimeSpan.FromSeconds(1));
+            }
+        }
+        """;
+
+    /// <summary>A method of another file that moves a clock, for <see cref="NoMoveInAPoll_IsLeftAlone"/>.</summary>
+    private const string OtherFile =
+        """
+        public static class Helpers
+        {
+            public static bool Move(TimeAssertions.ObservableFakeTimeProvider time)
+            {
+                time.Advance(System.TimeSpan.FromSeconds(1));
+                return true;
+            }
+        }
+        """;
+
+    /// <summary>A clock read in a poll, a move before or after it, a source that is not given to <c>Assert.That</c> in the
+    /// poll's own expression, a method of another file, a method without a body, and methods of other types named like
+    /// the polls are left alone.</summary>
+    [Test]
+    public Task NoMoveInAPoll_IsLeftAlone(CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyAsync(new ClockMovedInPollAnalyzer(), [NoMove, OtherFile], cancellationToken);
+
+    /// <summary>A local function of top-level statements that moves a clock, called or passed as a method group in a poll,
+    /// is reported at the call.</summary>
+    [Test]
+    public Task MovesThroughATopLevelLocalFunction_AreWarnings(CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyProgramAsync(new ClockMovedInPollAnalyzer(), """
+            using System;
+            using System.Threading;
+            using Microsoft.Extensions.Time.Testing;
+
+            var fake = new FakeTimeProvider();
+            SpinWait.SpinUntil(() => {|TIMEA004:MoveTop()|});
+            SpinWait.SpinUntil({|TIMEA004:MoveTop|});
+
+            bool MoveTop()
+            {
+                fake.Advance(TimeSpan.FromSeconds(1));
+                return true;
+            }
+            """, cancellationToken);
+
+    /// <summary>The message names the move and the poll.</summary>
+    [Test]
+    public async Task Message_NamesTheMoveAndThePoll(CancellationToken cancellationToken)
+    {
+        var diagnostics = await AnalyzerHarness.DiagnosticsAsync(new ClockMovedInPollAnalyzer(), AnalyzerHarness.Usings + """
+            public class C
+            {
+                public void Poll(FakeTimeProvider clock)
+                    => SpinWait.SpinUntil(() => { clock.Advance(TimeSpan.FromSeconds(1)); return true; });
+            }
+            """, cancellationToken);
+
+        await Assert.That(diagnostics).HasSingleItem();
+        await Assert.That(diagnostics[0].GetMessage(System.Globalization.CultureInfo.InvariantCulture)).IsEqualTo(
+            "'FakeTimeProvider.Advance' moves the fake clock inside the poll of 'SpinWait.SpinUntil', once per retry: move it once before the poll, or use AdvanceOnEachTimerUntilAsync or AdvanceUntilAsync");
+    }
+
+    /// <summary>Without a semantic model, a method's body is not read.</summary>
+    [Test]
+    public async Task BodyMovesFakeClock_WithoutAModel_IsFalse(CancellationToken cancellationToken)
+    {
+        var compilation = AnalyzerHarness.Compile(AnalyzerHarness.Usings + """
+            public static class C
+            {
+                public static void Move(FakeTimeProvider clock) => clock.Advance(TimeSpan.FromSeconds(1));
+            }
+            """);
+        var method = (Microsoft.CodeAnalysis.IMethodSymbol)compilation.GetTypeByMetadataName("C")!.GetMembers("Move")[0];
+        var tree = compilation.SyntaxTrees[0];
+        var symbols = TimeSymbols.Create(compilation);
+
+        await Assert.That(ClockMovedInPollAnalyzer.BodyMovesFakeClock(method, model: null, await tree.GetRootAsync(cancellationToken), symbols, cancellationToken)).IsFalse();
+        await Assert.That(ClockMovedInPollAnalyzer.BodyMovesFakeClock(method, compilation.GetSemanticModel(tree), await tree.GetRootAsync(cancellationToken), symbols, cancellationToken)).IsTrue();
+    }
+}

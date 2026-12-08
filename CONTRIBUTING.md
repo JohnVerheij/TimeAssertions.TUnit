@@ -24,7 +24,7 @@ For larger ideas (new entry points, breaking changes, cross-cutting refactors), 
 
 ## Code conventions
 
-- **Language version:** C# 14 (`<LangVersion>14.0</LangVersion>`). Use modern C# (collection expressions, primary constructors where appropriate, etc.).
+- **Language version:** C# 15 (`<LangVersion>15.0</LangVersion>`). Use modern C# (collection expressions, primary constructors where appropriate, etc.).
 - **Nullability:** enabled. All public APIs annotate nullability correctly.
 - **XML documentation:** required on every public type, member, and parameter.
 - **Argument validation:** public methods that take reference-type arguments use `ArgumentNullException.ThrowIfNull(...)` at the top of the body. Methods taking numeric arguments validate ranges with `ArgumentOutOfRangeException.ThrowIfNegative(...)` (or similar).
@@ -35,10 +35,11 @@ For larger ideas (new entry points, breaking changes, cross-cutting refactors), 
 
 ## Tests
 
-- Tests live in `tests/TimeAssertions.TUnit.Tests/` (main behavior), `tests/TimeAssertions.Tests/` (framework-agnostic core, no TUnit reference), `tests/TimeAssertions.TUnit.SnapshotTests/` (public API surface pin via `MatchesSnapshot()`), and `tests/TimeAssertions.TUnit.SmokeTest/` (external-consumer smoke + AOT-publish gate against the locally-packed nupkg).
+- Tests live in `tests/TimeAssertions.TUnit.Tests/` (main behavior), `tests/TimeAssertions.Tests/` (framework-agnostic core and the analyzers, no reference to the adapter), `tests/TimeAssertions.TUnit.SnapshotTests/` (public API surface pin via `MatchesSnapshot()`), and `tests/TimeAssertions.TUnit.SmokeTest/` (external-consumer smoke + AOT-publish gate against the locally-packed nupkg).
 - Each public method on the assertion classes should have at least one test covering its happy path and at least one covering an invalid-input path.
 - Tests use TUnit's `[Test]` and the project's own assertion style (we eat our own dog food where possible).
 - Add `[Category("Smoke")]` to tests that should run in the pre-commit / fast feedback loop.
+- The analyzers (`src/TimeAssertions.Analyzers/`, shipped inside the TimeAssertions package) are tested in `tests/TimeAssertions.Tests/Analyzers/`: each rule compiles snippets that mark the diagnostics they must produce (`{|TIMEA001:...|}`) and code the rule must leave alone. A new rule also gets a README section under "Analyzers", which its help link points to, and a line in `AnalyzerReleases.Unshipped.md`.
 
 ## Snapshot files (when contributing tests)
 
@@ -59,7 +60,7 @@ Versioning follows [Semantic Versioning](https://semver.org/):
 - `0.x.y` while the API is evolving; minor bumps may include breaking changes.
 - `1.0.0` and beyond: breaking changes only on major-version bumps.
 
-Releases are published to NuGet via a tagged commit on `main`. The `<Version>` in `TimeAssertions.TUnit.csproj` is the source of truth for the package version. Both packages (`TimeAssertions` and `TimeAssertions.TUnit`) ship in lockstep on every tag.
+Releases are published to NuGet via a tagged commit on `main`. The `<Version>` in `TimeAssertions.TUnit.csproj` is the source of truth for the package version. Both packages (`TimeAssertions` and `TimeAssertions.TUnit`) ship in lockstep on every tag; `TimeAssertions.csproj` and the analyzers' `TimeAssertions.Analyzers.csproj` carry the same version.
 
 ## Code of conduct
 

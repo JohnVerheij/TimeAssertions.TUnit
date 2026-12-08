@@ -16,6 +16,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The analyzers shipped in the TimeAssertions package run on these tests too, as on a consumer's. -->
+    <ProjectReference Include="../../src/TimeAssertions.Analyzers/TimeAssertions.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../../src/TimeAssertions.TUnit/TimeAssertions.TUnit.csproj" />
   </ItemGroup>
 

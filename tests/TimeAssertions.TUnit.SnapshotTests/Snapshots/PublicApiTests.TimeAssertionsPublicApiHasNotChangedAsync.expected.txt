@@ -18,9 +18,12 @@ namespace TimeAssertions
         public Microsoft.Extensions.Time.Testing.FakeTimeProvider Fake { get; }
         public void Advance(System.TimeSpan delta) { }
         public System.Threading.Tasks.Task AdvanceAndSettleAsync(System.TimeSpan delta, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task AdvanceAndSettleAsync(System.TimeSpan delta, int times, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task AdvanceAndSettleWhenTimersCreatedAsync(long count, System.TimeSpan delta, System.Threading.CancellationToken cancellationToken) { }
         public System.Threading.Tasks.Task AdvanceOnEachTimerUntilAsync(System.Threading.Tasks.Task until, System.TimeSpan step, System.Threading.CancellationToken cancellationToken) { }
         public System.Threading.Tasks.Task<T> AdvanceOnEachTimerUntilAsync<T>(System.Threading.Tasks.Task<T> until, System.TimeSpan step, System.Threading.CancellationToken cancellationToken) { }
         public System.Threading.Tasks.Task AdvanceUntilAsync(System.TimeSpan step, System.Func<bool> until, System.TimeSpan maxAdvance, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task AdvanceWhenTimersCreatedAsync(long count, System.TimeSpan delta, System.Threading.CancellationToken cancellationToken) { }
         public void SetUtcNow(System.DateTimeOffset value) { }
     }
     public class ObservableTimeProvider : System.TimeProvider
@@ -37,6 +40,7 @@ namespace TimeAssertions
         public override sealed System.Threading.ITimer CreateTimer(System.Threading.TimerCallback callback, object? state, System.TimeSpan dueTime, System.TimeSpan period) { }
         public override sealed long GetTimestamp() { }
         public override sealed System.DateTimeOffset GetUtcNow() { }
+        public System.Threading.Tasks.Task<System.Threading.Tasks.Task> StartAndWaitForTimersCreatedAsync(System.Func<System.Threading.Tasks.Task> start, long count, System.Threading.CancellationToken cancellationToken) { }
         public System.Threading.Tasks.Task WaitForTimersCreatedAsync(long count, System.Threading.CancellationToken cancellationToken) { }
         public System.Threading.Tasks.Task WaitForTimersDisposedAsync(long count, System.Threading.CancellationToken cancellationToken) { }
         public System.Threading.Tasks.Task WaitUntilAsync(System.Func<TimeAssertions.ObservableTimeProvider, bool> condition, System.Threading.CancellationToken cancellationToken) { }
