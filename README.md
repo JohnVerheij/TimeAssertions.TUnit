@@ -473,13 +473,14 @@ If the record does not come, the call fails with `WillLog`'s message, because `A
 ```csharp
 var client = new ReconnectingClient(time);   // waits Task.Delay(backoff, timeProvider, ct) between attempts
 
-// Start the connect, and wait until its first backoff timer exists: other timers on the provider do not count.
+// Start the connect, and wait until its first backoff timer exists. Timers created before the start do not count;
+// a timer that other code creates during the wait does.
 Task connect = await time.StartAndWaitForTimersCreatedAsync(() => client.ConnectAsync(cancellationToken), 1, cancellationToken);
 await Assert.That(connect.IsCompleted).IsFalse();
 time.Advance(TimeSpan.FromSeconds(30));
 ```
 
-The call returns the operation's task without waiting for it to complete, as a `Task` also when the operation has a result: keep the `Task<T>` in a variable of your own, assigned in the delegate, or cast the returned task to read it. Await it after the advance, or assert on it directly, as in `await Assert.That(connect).Throws<GiveUpException>()` (with `VSTHRD003` enabled, a lambda that awaits the task, `async () => await connect`, is reported; passing the task is not). The operation is observed while the call waits: when it fails before its timers exist, the call throws its exception; when it completes without them, an `InvalidOperationException` says how many it created. Either way the test fails at once instead of waiting for its own timeout. A token canceled while the operation runs ends the call with an `OperationCanceledException` that says how many timers were created, also when the operation created them after the cancellation; the operation keeps running. The count is the provider's, so a timer that other code creates meanwhile counts too.
+The call returns the operation's task without waiting for it to complete, as a `Task` also when the operation has a result: keep the `Task<T>` in a variable of your own, assigned in the delegate, or cast the returned task to read it. Await it after the advance, or assert on it directly, as in `await Assert.That(connect).Throws<GiveUpException>()` (with `VSTHRD003` enabled, a lambda that awaits the task, `async () => await connect`, is reported; passing the task is not). The operation is observed while the call waits: when it fails before its timers exist, the call throws its exception; when it completes without them, an `InvalidOperationException` says how many it created. Either way the test fails at once instead of waiting for its own timeout. When the token ends the wait, the operation's state when the call checks, after the wait, decides: while the operation still runs, the call throws an `OperationCanceledException` that says how many timers were created (also when all were created by then), and the operation keeps running; when the operation has completed by then, the call ends as for any completed operation: it returns the task when the timers were created, and otherwise rethrows the operation's failure or cancellation, or throws the `InvalidOperationException` for a successful completion without them. The count is the provider's, so a timer that other code creates meanwhile counts too.
 
 When the loops are already running, wait for their timers and advance in one call:
 
@@ -695,7 +696,7 @@ Left alone: reads through a `TimeProvider`, `Stopwatch.GetTimestamp()`, `Environ
 - the condition of `SpinWait.SpinUntil`;
 - the condition of `WaitUntilAsync` and the `until` of `AdvanceUntilAsync`.
 
-A call there to a method of the same file that moves a fake clock, directly or through other methods of the file, is reported at that call, and so is such a method given to the poll as a method group (`SpinWait.SpinUntil(Move)`). Only code that runs counts: a lambda or method group given to a call (`Array.TrueForAll(steps, Move)`), and a local function where it is called.
+A call there to a method of the same file that moves a fake clock, directly or through other methods of the file, is reported at that call, and so is such a method given to the poll as a method group (`SpinWait.SpinUntil(Move)`). A lambda or method group counts where it is called or given to a call (`Array.TrueForAll(steps, Move)`), also through `?:`, `??` and a local delegate the poll calls; one that a local declared before the poll holds is reported at the local in the poll (`move` in `move()`). A local function counts where it is called. A delegate that is only stored does not count, one given to a call counts even when the callee only stores it, and a lambda converted to an expression tree does not count.
 
 ```csharp no-compile
 // Reported: the clock moves once per retry.
@@ -705,7 +706,7 @@ await Assert.That(() => { fakeTime.Advance(TimeSpan.FromSeconds(1)); return serv
 
 Move the clock once, before the poll, or let a helper advance on the code's own timers: `AdvanceOnEachTimerUntilAsync(task, step, ct)`, or `AdvanceUntilAsync(step, until, maxAdvance, ct)` for a periodic timer.
 
-Left alone: a clock read in a poll (`() => time.TimerFireCount`), an advance before or after it, and a local function, lambda or method group that the poll or a method it calls only declares or stores in a variable. Not followed: a method of another file, a delegate held in a variable, and an `Assert.That` source built outside the poll's own expression.
+Left alone: a clock read in a poll (`() => time.TimerFireCount`), an advance before or after it, and a local function, lambda or method group that the poll or a method it calls only declares or stores in a variable. Not followed: a method of another file, a delegate held in a field, a property or a parameter, and an `Assert.That` source built outside the poll's own expression.
 
 ### TIMEA005
 

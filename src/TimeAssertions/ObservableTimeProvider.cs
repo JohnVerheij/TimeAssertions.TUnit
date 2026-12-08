@@ -370,9 +370,10 @@ public class ObservableTimeProvider : TimeProvider
     /// <exception cref="InvalidOperationException"><paramref name="start"/> returned <see langword="null"/>, or the
     /// operation completed successfully before <paramref name="count"/> timers were created.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the operation
-    /// started (it is then not started), or while the operation was still running, before the wait saw
-    /// <paramref name="count"/> timers created (also when the operation created them after the cancellation); the message
-    /// says how many timers were created. Also the operation's own cancellation, when it was canceled first.</exception>
+    /// started (it is then not started), or it ended the wait and the operation was still running when the call checked,
+    /// after the wait; the message says how many timers were created, also when all were created by then. Also the
+    /// operation's own cancellation, when the operation was canceled before <paramref name="count"/> timers were
+    /// created.</exception>
     [SuppressMessage(
         "Usage",
         "VSTHRD003:Avoid awaiting foreign Tasks",

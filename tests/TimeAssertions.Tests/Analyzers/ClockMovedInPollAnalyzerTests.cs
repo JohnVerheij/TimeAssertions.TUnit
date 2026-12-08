@@ -235,6 +235,107 @@ internal sealed class ClockMovedInPollAnalyzerTests
             }
             """], cancellationToken);
 
+    /// <summary>A delegate runs where it is called or given to a call: a lambda in either branch of <c>?:</c> or either
+    /// operand of <c>??</c> given to the poll, a lambda invoked where it is written, and a lambda given to a call that
+    /// only stores it are reported at the move.</summary>
+    [Test]
+    public Task DelegatesThePollRuns_AreWarnings(CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyAsync(new ClockMovedInPollAnalyzer(), [AnalyzerHarness.Usings + """
+            public class Polls
+            {
+                [Test]
+                public void Test(bool flag, Func<bool>? maybe)
+                {
+                    var clock = new FakeTimeProvider();
+                    var step = TimeSpan.FromSeconds(1);
+                    SpinWait.SpinUntil(flag ? () => { {|TIMEA004:clock.Advance(step)|}; return true; } : () => true);
+                    SpinWait.SpinUntil(maybe ?? (() => { {|TIMEA004:clock.Advance(step)|}; return true; }));
+                    SpinWait.SpinUntil(() => ((Func<bool>)(() => { {|TIMEA004:clock.Advance(step)|}; return true; }))());
+                    SpinWait.SpinUntil(() => Keep(() => {|TIMEA004:clock.Advance(step)|}));
+                }
+
+                private static bool Keep(Action action) => true;
+            }
+            """], cancellationToken);
+
+    /// <summary>A local delegate the poll calls is followed to every value assigned to it: an initializer, a later
+    /// assignment, a <c>+=</c>, a method group, and another local delegate. A value declared before the poll is reported
+    /// once, at the local in the poll (called, through <c>Invoke</c>, through <c>?.</c> also in a chain, or given as the
+    /// condition); a local declared and called inside the poll is reported at the move.</summary>
+    [Test]
+    public Task LocalDelegatesThePollCalls_AreWarnings(CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyAsync(new ClockMovedInPollAnalyzer(), [AnalyzerHarness.Usings + """
+            public class Polls
+            {
+                private static readonly TimeSpan Step = TimeSpan.FromSeconds(1);
+                private readonly FakeTimeProvider _clock = new();
+                private int _polls;
+
+                [Test]
+                public void Test()
+                {
+                    Func<bool> move = () => { _clock.Advance(Step); return true; };
+                    Func<bool> cond = () => { _clock.Advance(Step); return true; };
+                    Func<string> text = () => { _clock.Advance(Step); return "moved"; };
+                    Func<bool> twice = () => { _clock.Advance(Step); _clock.Advance(Step); return true; };
+                    Func<bool> inner = () => { _clock.Advance(Step); return true; };
+                    Func<bool> outer = () => inner();
+                    Func<bool> later;
+                    later = () => { _clock.Advance(Step); return true; };
+                    Func<bool> m = Move;
+                    Action a = () => { };
+                    a += () => _clock.Advance(Step);
+                    _polls = 0;
+                    SpinWait.SpinUntil(() => {|TIMEA004:move|}());
+                    SpinWait.SpinUntil(() => {|TIMEA004:move|}.Invoke());
+                    SpinWait.SpinUntil(() => {|TIMEA004:move|}?.Invoke() ?? false);
+                    SpinWait.SpinUntil(() => {|TIMEA004:text|}?.Invoke()?.Length > 0);
+                    SpinWait.SpinUntil({|TIMEA004:cond|});
+                    SpinWait.SpinUntil(() => {|TIMEA004:twice|}());
+                    SpinWait.SpinUntil(() => {|TIMEA004:outer|}());
+                    SpinWait.SpinUntil(() => {|TIMEA004:later|}());
+                    SpinWait.SpinUntil(() => {|TIMEA004:m|}());
+                    SpinWait.SpinUntil(() => { {|TIMEA004:a|}(); return true; });
+                    SpinWait.SpinUntil(() =>
+                    {
+                        Func<bool> local = () => { {|TIMEA004:_clock.Advance(Step)|}; return true; };
+                        return local();
+                    });
+                }
+
+                private bool Move()
+                {
+                    _clock.Advance(Step);
+                    return _polls >= 0;
+                }
+            }
+            """], cancellationToken);
+
+    /// <summary>A local delegate the poll only copies, a lambda converted to an expression tree, and a local delegate
+    /// that calls itself are left alone, and the cycle ends.</summary>
+    [Test]
+    public Task DelegatesThePollDoesNotRun_AreLeftAlone(CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyAsync(new ClockMovedInPollAnalyzer(), [AnalyzerHarness.Usings + """
+            public class Polls
+            {
+                private static readonly TimeSpan Step = TimeSpan.FromSeconds(1);
+                private readonly FakeTimeProvider _clock = new();
+
+                [Test]
+                public void Test()
+                {
+                    Func<bool> move = () => { _clock.Advance(Step); return true; };
+                    Func<bool> f = null!;
+                    f = () => f();
+                    SpinWait.SpinUntil(() => { var copy = move; return true; });
+                    SpinWait.SpinUntil(() => Holds(() => _clock.Advance(Step)));
+                    SpinWait.SpinUntil(() => f());
+                }
+
+                private static bool Holds(System.Linq.Expressions.Expression<Action> e) => true;
+            }
+            """], cancellationToken);
+
     /// <summary>The message names the move and the poll.</summary>
     [Test]
     public async Task Message_NamesTheMoveAndThePoll(CancellationToken cancellationToken)

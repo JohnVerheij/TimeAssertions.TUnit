@@ -114,24 +114,39 @@ internal sealed class StopwatchDurationAssertedAnalyzerTests
         return AnalyzerHarness.VerifyAsync(new StopwatchDurationAssertedAnalyzer(), [source.ToString()], cancellationToken);
     }
 
+    /// <summary>The methods and constructors that overwrite a local, for
+    /// <see cref="OverwrittenLocals_HoldTheNewValue"/>.</summary>
+    private const string Overwriters = """
+        public static class Refs
+        {
+            public static void Reset(ref long value) => value = 0;
+
+            public static void Replace(out long value, object assertion) => value = 42;
+
+            public static void Show(in long value) => Console.WriteLine(value);
+
+            public static int Twice(this int value) => value * 2;
+        }
+
+        public sealed class Holder
+        {
+            public Holder(out long value) => value = 42;
+
+            public Holder(out long value, object assertion) => value = 42;
+
+            public object? Assertion { get; set; }
+        }
+
+        """;
+
     /// <summary>A local overwritten by an <see langword="out"/> or <see langword="ref"/> argument holds the callee's value,
     /// and one overwritten by a deconstruction holds the matching element of a tuple literal, or a value not followed: a
     /// read before the overwrite is still reported, a read after it is not, a later measured value is reported again, and
-    /// an <see langword="in"/> argument leaves the value as it is.</summary>
+    /// an <see langword="in"/> argument leaves the value as it is. The overwrite takes effect at the end of the argument
+    /// list: a later argument reads the earlier value, an object initializer the new one.</summary>
     [Test]
     public Task OverwrittenLocals_HoldTheNewValue(CancellationToken cancellationToken)
-        => AnalyzerHarness.VerifyAsync(new StopwatchDurationAssertedAnalyzer(), [AnalyzerHarness.Usings + """
-            public static class Refs
-            {
-                public static void Reset(ref long value) => value = 0;
-
-                public static void Replace(out long value, object assertion) => value = 42;
-
-                public static void Show(in long value) => Console.WriteLine(value);
-
-                public static int Twice(this int value) => value * 2;
-            }
-
+        => AnalyzerHarness.VerifyAsync(new StopwatchDurationAssertedAnalyzer(), [AnalyzerHarness.Usings + Overwriters + """
             public class Overwrites
             {
                 private static (TimeSpan, int) Pair() => (TimeSpan.Zero, 1);
@@ -151,6 +166,10 @@ internal sealed class StopwatchDurationAssertedAnalyzerTests
                     elapsed = sw.ElapsedMilliseconds;
                     Refs.Replace(out elapsed, Assert.That({|TIMEA005:elapsed|}).IsGreaterThan(0L));
                     await Assert.That(elapsed).IsEqualTo(42L);
+                    elapsed = sw.ElapsedMilliseconds;
+                    _ = new Holder(out elapsed) { Assertion = Assert.That(elapsed).IsGreaterThan(0L) };
+                    elapsed = sw.ElapsedMilliseconds;
+                    _ = new Holder(out elapsed, Assert.That({|TIMEA005:elapsed|}).IsGreaterThan(0L));
                     elapsed = sw.ElapsedMilliseconds;
                     Refs.Show(in elapsed);
                     await Assert.That({|TIMEA005:elapsed|}).IsGreaterThan(0L);
