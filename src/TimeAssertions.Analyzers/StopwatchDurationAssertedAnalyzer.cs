@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -15,7 +17,9 @@ namespace TimeAssertions.Analyzers;
 /// with <c>TimeProvider.System.GetElapsedTime</c>: the read itself, through conversions, members of the
 /// <c>TimeSpan</c> and operators, returned by a lambda, or held by a local whose last assignment before the read is such a
 /// value. A read that is only an argument of another call or constructor, or part of an interpolated string, does not make
-/// the value a measured duration.
+/// the value a measured duration. A local passed as an <see langword="out"/> or <see langword="ref"/> argument holds the
+/// callee's value afterwards, and one assigned by a deconstruction the matching element of a tuple literal, or a value
+/// that is not followed.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
@@ -44,6 +48,8 @@ public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
                     OperationKind.VariableDeclarator,
                     OperationKind.SimpleAssignment,
                     OperationKind.CompoundAssignment,
+                    OperationKind.DeconstructionAssignment,
+                    OperationKind.Argument,
                     OperationKind.Invocation);
                 block.RegisterOperationBlockEndAction(member.Report);
             });
@@ -53,7 +59,9 @@ public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
     /// <summary>A value assigned to a local, and where the assignment ends. Compared by reference.</summary>
     /// <param name="local">The local.</param>
     /// <param name="end">The end of the assignment in the source: a read after it sees the value.</param>
-    /// <param name="value">The value, or the compound assignment that computes it.</param>
+    /// <param name="value">The value, the compound assignment that computes it, or the operation that overwrites the local
+    /// with a value that is not followed (an <see langword="out"/> or <see langword="ref"/> argument, or a
+    /// deconstruction).</param>
     private sealed class Assignment(ILocalSymbol local, int end, IOperation value)
     {
         /// <summary>Gets the local.</summary>
@@ -122,6 +130,56 @@ public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
             return null;
         }
 
+        /// <summary>Records a local overwritten by the call it is an <see langword="out"/> or <see langword="ref"/> argument
+        /// of: afterwards it holds the callee's value, which is not followed.</summary>
+        /// <param name="operation">The argument.</param>
+        /// <param name="argument">Not used.</param>
+        /// <returns><see langword="null"/>.</returns>
+        public override object? VisitArgument(IArgumentOperation operation, object? argument)
+        {
+            if (operation.Value is ILocalReferenceOperation local && IsOutOrRef(operation.Syntax))
+            {
+                _assignments.Enqueue(new Assignment(local.Local, operation.Syntax.Span.End, operation));
+            }
+
+            return null;
+        }
+
+        /// <summary>Records the locals a deconstruction assigns, such as <c>(took, count) = (sw.Elapsed, 1)</c>, each with
+        /// the matching element of a tuple literal, or with a value that is not followed.</summary>
+        /// <param name="operation">The deconstruction.</param>
+        /// <param name="argument">Not used.</param>
+        /// <returns><see langword="null"/>.</returns>
+        public override object? VisitDeconstructionAssignment(IDeconstructionAssignmentOperation operation, object? argument)
+        {
+            var end = operation.Syntax.Span.End;
+            var pending = new Stack<(IOperation Target, IOperation Value)>();
+            pending.Push((operation.Target, operation.Value));
+            while (pending.Count > 0)
+            {
+                var (target, value) = pending.Pop();
+                switch (target)
+                {
+                    case IDeclarationExpressionOperation declaration:
+                        pending.Push((declaration.Expression, value));
+                        break;
+                    case ITupleOperation targets:
+                        var values = TimeSymbols.SkipConversions(value) is ITupleOperation tuple ? tuple.Elements : default;
+                        for (var index = 0; index < targets.Elements.Length; index++)
+                        {
+                            pending.Push((targets.Elements[index], values.IsDefault || index >= values.Length ? operation : values[index]));
+                        }
+
+                        break;
+                    case ILocalReferenceOperation local:
+                        _assignments.Enqueue(new Assignment(local.Local, end, value));
+                        break;
+                }
+            }
+
+            return null;
+        }
+
         /// <summary>Records a call of TUnit's <c>Assert.That</c>.</summary>
         /// <param name="operation">The invocation.</param>
         /// <param name="argument">Not used.</param>
@@ -152,6 +210,14 @@ public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
                 context.ReportDiagnostic(Diagnostic.Create(TimeDiagnostics.StopwatchDurationAsserted, value.Syntax.GetLocation()));
             }
         }
+
+        /// <summary>Whether an argument is written <c>out x</c> or <c>ref x</c>, so the callee can overwrite the local; an
+        /// <see langword="in"/> argument, a plain one, and the receiver of an extension method cannot.</summary>
+        /// <param name="syntax">The syntax of the argument.</param>
+        /// <returns>Whether it is an <see langword="out"/> or <see langword="ref"/> argument.</returns>
+        private static bool IsOutOrRef(SyntaxNode syntax)
+            => syntax is ArgumentSyntax { RefKindKeyword: var keyword }
+                && (keyword.IsKind(SyntaxKind.OutKeyword) || keyword.IsKind(SyntaxKind.RefKeyword));
     }
 
     /// <summary>

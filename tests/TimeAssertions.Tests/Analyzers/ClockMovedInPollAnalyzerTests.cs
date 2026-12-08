@@ -159,6 +159,82 @@ internal sealed class ClockMovedInPollAnalyzerTests
             }
             """, cancellationToken);
 
+    /// <summary>Code that a poll only declares or stores does not run: a local function of a helper or of the poll that is
+    /// never called, a lambda held in a variable, and a method group assigned to a variable are left alone.</summary>
+    [Test]
+    public Task CodeThatDoesNotRun_IsLeftAlone(CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyAsync(new ClockMovedInPollAnalyzer(), [AnalyzerHarness.Usings + """
+            public class Polls
+            {
+                private static readonly TimeSpan Step = TimeSpan.FromSeconds(1);
+                private readonly FakeTimeProvider _clock = new();
+
+                [Test]
+                public void Test()
+                {
+                    SpinWait.SpinUntil(Check);
+                    SpinWait.SpinUntil(() => { Action<TimeSpan> unused = _clock.Advance; return unused is not null; });
+                    SpinWait.SpinUntil(() => { Action later = () => _clock.Advance(Step); return later is not null; });
+                    SpinWait.SpinUntil(() =>
+                    {
+                        return true;
+                        void MoveLater() => _clock.Advance(Step);
+                    });
+                }
+
+                private bool Check()
+                {
+                    return true;
+                    void MoveLater() => _clock.Advance(Step);
+                }
+            }
+            """], cancellationToken);
+
+    /// <summary>Code that a poll runs is followed: a local function it calls, of the poll or of a helper, a lambda or a
+    /// method group it gives to a call, and a method of the same file reached through another one.</summary>
+    [Test]
+    public Task CodeThatRuns_AreWarnings(CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyAsync(new ClockMovedInPollAnalyzer(), [AnalyzerHarness.Usings + """
+            public class Polls
+            {
+                private static readonly TimeSpan Step = TimeSpan.FromSeconds(1);
+                private readonly FakeTimeProvider _clock = new();
+
+                [Test]
+                public void Test()
+                {
+                    var steps = new[] { Step };
+                    SpinWait.SpinUntil({|TIMEA004:CheckAndMove|});
+                    SpinWait.SpinUntil(() =>
+                    {
+                        {|TIMEA004:MoveNow()|};
+                        return true;
+                        void MoveNow() => _clock.Advance(Step);
+                    });
+                    SpinWait.SpinUntil(() => Array.TrueForAll(steps, step => { {|TIMEA004:_clock.Advance(step)|}; return true; }));
+                    SpinWait.SpinUntil(() => Array.TrueForAll(steps, {|TIMEA004:MoveBy|}));
+                    SpinWait.SpinUntil(() => {|TIMEA004:Outer()|});
+                }
+
+                private bool CheckAndMove()
+                {
+                    MoveLater();
+                    return true;
+                    void MoveLater() => _clock.Advance(Step);
+                }
+
+                private bool MoveBy(TimeSpan step)
+                {
+                    _clock.Advance(step);
+                    return true;
+                }
+
+                private bool Outer() => Inner();
+
+                private bool Inner() => MoveBy(Step);
+            }
+            """], cancellationToken);
+
     /// <summary>The message names the move and the poll.</summary>
     [Test]
     public async Task Message_NamesTheMoveAndThePoll(CancellationToken cancellationToken)

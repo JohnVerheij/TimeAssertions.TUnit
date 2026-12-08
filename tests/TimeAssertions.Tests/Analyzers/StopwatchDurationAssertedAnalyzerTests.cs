@@ -114,6 +114,86 @@ internal sealed class StopwatchDurationAssertedAnalyzerTests
         return AnalyzerHarness.VerifyAsync(new StopwatchDurationAssertedAnalyzer(), [source.ToString()], cancellationToken);
     }
 
+    /// <summary>A local overwritten by an <see langword="out"/> or <see langword="ref"/> argument holds the callee's value,
+    /// and one overwritten by a deconstruction holds the matching element of a tuple literal, or a value not followed: a
+    /// read before the overwrite is still reported, a read after it is not, a later measured value is reported again, and
+    /// an <see langword="in"/> argument leaves the value as it is.</summary>
+    [Test]
+    public Task OverwrittenLocals_HoldTheNewValue(CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyAsync(new StopwatchDurationAssertedAnalyzer(), [AnalyzerHarness.Usings + """
+            public static class Refs
+            {
+                public static void Reset(ref long value) => value = 0;
+
+                public static void Show(in long value) => Console.WriteLine(value);
+
+                public static int Twice(this int value) => value * 2;
+            }
+
+            public class Overwrites
+            {
+                private static (TimeSpan, int) Pair() => (TimeSpan.Zero, 1);
+
+                [Test]
+                public async Task Test(int count)
+                {
+                    var sw = Stopwatch.StartNew();
+                    var elapsed = sw.ElapsedMilliseconds;
+                    await Assert.That({|TIMEA005:elapsed|}).IsGreaterThan(0L);
+                    _ = long.TryParse("42", out elapsed);
+                    await Assert.That(elapsed).IsEqualTo(42L);
+                    elapsed = sw.ElapsedMilliseconds;
+                    await Assert.That({|TIMEA005:elapsed|}).IsGreaterThan(0L);
+                    Refs.Reset(ref elapsed);
+                    await Assert.That(elapsed).IsEqualTo(0L);
+                    elapsed = sw.ElapsedMilliseconds;
+                    Refs.Show(in elapsed);
+                    await Assert.That({|TIMEA005:elapsed|}).IsGreaterThan(0L);
+                    var factor = 2;
+                    _ = factor.Twice();
+                    var took = sw.Elapsed;
+                    (took, count) = (TimeSpan.Zero, count.Twice());
+                    await Assert.That(took).IsEqualTo(TimeSpan.Zero);
+                    (took, _) = (sw.Elapsed, 0);
+                    await Assert.That({|TIMEA005:took|}).IsGreaterThan(TimeSpan.Zero);
+                    (took, count) = Pair();
+                    await Assert.That(took).IsEqualTo(TimeSpan.Zero);
+                    var (first, (second, third)) = (sw.Elapsed, (1, sw.Elapsed));
+                    await Assert.That({|TIMEA005:first|}).IsGreaterThan(TimeSpan.Zero);
+                    await Assert.That(second).IsEqualTo(1);
+                    await Assert.That({|TIMEA005:third|}).IsGreaterThan(TimeSpan.Zero);
+                    (var fourth, var fifth) = (sw.Elapsed, 2);
+                    await Assert.That({|TIMEA005:fourth|}).IsGreaterThan(TimeSpan.Zero);
+                    await Assert.That(fifth).IsEqualTo(2);
+                    (took, first) = (first, took);
+                    await Assert.That({|TIMEA005:took|}).IsGreaterThan(TimeSpan.Zero);
+                    await Assert.That(first).IsEqualTo(TimeSpan.Zero);
+                }
+            }
+            """], cancellationToken);
+
+    /// <summary>A deconstruction with more targets than tuple values, as while typing, does not crash the analyzer.</summary>
+    [Test]
+    public async Task DeconstructionWithMoreTargetsThanValues_DoesNotThrow(CancellationToken cancellationToken)
+    {
+        var (errors, _, exceptions) = await AnalyzerHarness.AnalyzeAsync(new StopwatchDurationAssertedAnalyzer(), AnalyzerHarness.Usings + """
+            public class Typing
+            {
+                [Test]
+                public async Task Test()
+                {
+                    var sw = Stopwatch.StartNew();
+                    int a, b, d;
+                    (a, b, d) = (1, 2);
+                    (var x, var y, var z) = (sw.Elapsed, 2);
+                    await Assert.That(sw.Elapsed).IsGreaterThan(TimeSpan.Zero);
+                }
+            }
+            """, [], cancellationToken);
+        await Assert.That(errors).IsNotEmpty();
+        await Assert.That(exceptions).IsEmpty();
+    }
+
     /// <summary>A read that is only an argument of a constructor or a call, part of an interpolated string, a local whose
     /// later value is another one, a local set only as an <see langword="out"/> argument, a field, a property of another
     /// type named like elapsed time, the elapsed time of a fake clock, a static member of the <c>TimeSpan</c>, a method of

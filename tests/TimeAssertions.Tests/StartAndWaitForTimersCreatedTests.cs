@@ -9,7 +9,8 @@ namespace TimeAssertions.Tests;
 
 /// <summary>
 /// Tests for <see cref="ObservableTimeProvider.StartAndWaitForTimersCreatedAsync"/>: it counts timers from the start of
-/// the operation, returns the operation still running, observes the operation while it waits, and leaves no wait behind.
+/// the operation, returns the operation without waiting for it to complete, observes the operation while it waits, and
+/// leaves no wait behind.
 /// </summary>
 [Category("Smoke")]
 [Timeout(5_000)]
@@ -153,6 +154,54 @@ internal sealed class StartAndWaitForTimersCreatedTests
         await stop.CancelAsync();
     }
 
+    /// <summary>A token canceled while the operation runs ends the call also when the operation creates the timers after
+    /// the cancellation: the token is checked first, as in <c>WaitUntilAsync</c>, and the operation keeps running.</summary>
+    [Test]
+    public async Task StartAndWait_CanceledBeforeTheTimersWhileTheOperationRuns_ThrowsCanceled(CancellationToken cancellationToken)
+    {
+        var time = new ObservableFakeTimeProvider(Start);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        Task? running = null;
+
+        var exception = await Assert.That(async () => await time.StartAndWaitForTimersCreatedAsync(
+                () =>
+                {
+                    CancelThenCreateTimer(cts, time);
+                    return running = Task.Delay(Timeout.InfiniteTimeSpan, stop.Token);
+                },
+                1,
+                cts.Token))
+            .ThrowsExactly<OperationCanceledException>();
+
+        await Assert.That(exception!.Message).IsEqualTo(
+            "Waited for 1 timer(s) created after the operation started; 1 timer(s) were created, but the token was canceled first; the operation is still running.");
+        await Assert.That(exception.CancellationToken).IsEqualTo(cts.Token);
+        await Assert.That(running!.IsCompleted).IsFalse();
+        await Assert.That(time.PendingWaitCount).IsEqualTo(0);
+        await stop.CancelAsync();
+    }
+
+    /// <summary>A token canceled after the operation completed, with its timers created, does not hide the completed
+    /// operation: the count decides.</summary>
+    [Test]
+    public async Task StartAndWait_CanceledAfterTheOperationCompletedWithItsTimers_ReturnsIt(CancellationToken cancellationToken)
+    {
+        var time = new ObservableFakeTimeProvider(Start);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+
+        var operation = await time.StartAndWaitForTimersCreatedAsync(
+            () =>
+            {
+                CancelThenCreateTimer(cts, time);
+                return Task.CompletedTask;
+            },
+            1,
+            cts.Token);
+
+        await Assert.That(operation.IsCompletedSuccessfully).IsTrue();
+    }
+
     /// <summary>A token that is already canceled stops the call before the operation starts.</summary>
     [Test]
     public async Task StartAndWait_PreCanceledToken_DoesNotStart(CancellationToken cancellationToken)
@@ -198,6 +247,14 @@ internal sealed class StartAndWaitForTimersCreatedTests
         await Assert.That(returnsNull!.Message).IsEqualTo("The start delegate returned null instead of the operation's task.");
         await Assert.That(throws!.Message).IsEqualTo("bad request");
         await Assert.That(time.PendingWaitCount).IsEqualTo(0);
+    }
+
+    /// <summary>Cancels <paramref name="wait"/>, then creates a timer on <paramref name="time"/>: a start that cancels the
+    /// wait before it creates its timer.</summary>
+    private static void CancelThenCreateTimer(CancellationTokenSource wait, ObservableTimeProvider time)
+    {
+        wait.Cancel();
+        time.CreateTimer(static _ => { }, state: null, OneSecond, Timeout.InfiniteTimeSpan).Dispose();
     }
 
     /// <summary>Cancels <paramref name="wait"/>, then runs until <paramref name="stop"/> is canceled, creating no timer.</summary>

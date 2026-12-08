@@ -479,7 +479,7 @@ await Assert.That(connect.IsCompleted).IsFalse();
 time.Advance(TimeSpan.FromSeconds(30));
 ```
 
-The call returns the operation's task, still running, as a `Task` also when the operation has a result: keep the `Task<T>` in a variable of your own, assigned in the delegate, or cast the returned task to read it. Await it after the advance, or assert on it directly, as in `await Assert.That(connect).Throws<GiveUpException>()` (with `VSTHRD003` enabled, a lambda that awaits the task, `async () => await connect`, is reported; passing the task is not). The operation is observed while the call waits: when it fails before its timers exist, the call throws its exception; when it completes without them, an `InvalidOperationException` says how many it created. Either way the test fails at once instead of waiting for its own timeout. The count is the provider's, so a timer that other code creates meanwhile counts too.
+The call returns the operation's task without waiting for it to complete, as a `Task` also when the operation has a result: keep the `Task<T>` in a variable of your own, assigned in the delegate, or cast the returned task to read it. Await it after the advance, or assert on it directly, as in `await Assert.That(connect).Throws<GiveUpException>()` (with `VSTHRD003` enabled, a lambda that awaits the task, `async () => await connect`, is reported; passing the task is not). The operation is observed while the call waits: when it fails before its timers exist, the call throws its exception; when it completes without them, an `InvalidOperationException` says how many it created. Either way the test fails at once instead of waiting for its own timeout. A token canceled while the operation runs ends the call with an `OperationCanceledException` that says how many timers were created, also when the operation created them after the cancellation; the operation keeps running. The count is the provider's, so a timer that other code creates meanwhile counts too.
 
 When the loops are already running, wait for their timers and advance in one call:
 
@@ -695,7 +695,7 @@ Left alone: reads through a `TimeProvider`, `Stopwatch.GetTimestamp()`, `Environ
 - the condition of `SpinWait.SpinUntil`;
 - the condition of `WaitUntilAsync` and the `until` of `AdvanceUntilAsync`.
 
-A call there to a method of the same file whose body moves a fake clock is reported at that call.
+A call there to a method of the same file that moves a fake clock, directly or through other methods of the file, is reported at that call, and so is such a method given to the poll as a method group (`SpinWait.SpinUntil(Move)`). Only code that runs counts: a lambda or method group given to a call (`Array.TrueForAll(steps, Move)`), and a local function where it is called.
 
 ```csharp no-compile
 // Reported: the clock moves once per retry.
@@ -705,11 +705,11 @@ await Assert.That(() => { fakeTime.Advance(TimeSpan.FromSeconds(1)); return serv
 
 Move the clock once, before the poll, or let a helper advance on the code's own timers: `AdvanceOnEachTimerUntilAsync(task, step, ct)`, or `AdvanceUntilAsync(step, until, maxAdvance, ct)` for a periodic timer.
 
-Left alone: a clock read in a poll (`() => time.TimerFireCount`) and an advance before or after it. Not followed: a method of another file, a delegate held in a variable, and an `Assert.That` source built outside the poll's own expression.
+Left alone: a clock read in a poll (`() => time.TimerFireCount`), an advance before or after it, and a local function, lambda or method group that the poll or a method it calls only declares or stores in a variable. Not followed: a method of another file, a delegate held in a variable, and an `Assert.That` source built outside the poll's own expression.
 
 ### TIMEA005
 
-**Stopwatch duration asserted** (Info). Reports the value of TUnit's `Assert.That(...)` when it is a duration measured with `Stopwatch.Elapsed`, `ElapsedMilliseconds` or `ElapsedTicks`, `Stopwatch.GetElapsedTime(...)` or `TimeProvider.System.GetElapsedTime(...)`: the read itself, through a conversion, a member of the `TimeSpan` (`stopwatch.Elapsed.TotalMilliseconds`) or an operator (`stopwatch.Elapsed < budget`), returned by the asserted lambda itself (not by a lambda inside it), or held by a local of the same method whose last value before the read is one, also one added with a compound assignment (`total += stopwatch.Elapsed`) or assigned inside the asserted lambda.
+**Stopwatch duration asserted** (Info). Reports the value of TUnit's `Assert.That(...)` when it is a duration measured with `Stopwatch.Elapsed`, `ElapsedMilliseconds` or `ElapsedTicks`, `Stopwatch.GetElapsedTime(...)` or `TimeProvider.System.GetElapsedTime(...)`: the read itself, through a conversion, a member of the `TimeSpan` (`stopwatch.Elapsed.TotalMilliseconds`) or an operator (`stopwatch.Elapsed < budget`), returned by the asserted lambda itself (not by a lambda inside it), or held by a local of the same method whose last value before the read is one, also one added with a compound assignment (`total += stopwatch.Elapsed`), taken from a tuple literal by a deconstruction (`var (took, count) = (stopwatch.Elapsed, 3)`), or assigned inside the asserted lambda.
 
 ```csharp no-compile
 // Reported.
@@ -726,7 +726,7 @@ await Assert.That(asyncOp).IsEqualTo(expectedResult).And.WithinTimeBudget(TimeSp
 
 For a lower bound ("it waits 5 s before it retries"), assert what the code scheduled on a fake clock, such as `HasTimerScheduled(TimeSpan.FromSeconds(5))`. The rule is information, not a warning, because a budget measures real time too.
 
-Left alone: a value that only takes a read as an argument of a call or a constructor (`new Outcome(items, stopwatch.Elapsed)`, `Math.Round(...)`) or in an interpolated string (`$"took {stopwatch.ElapsedMilliseconds} ms"`), a local whose later value is another one, a `Stopwatch` written to output or a log, a duration stored in a field, the elapsed time of a fake clock, and a property of another type named like elapsed time.
+Left alone: a value that only takes a read as an argument of a call or a constructor (`new Outcome(items, stopwatch.Elapsed)`, `Math.Round(...)`) or in an interpolated string (`$"took {stopwatch.ElapsedMilliseconds} ms"`), a local whose later value is another one (assigned, deconstructed, or set by an `out` or `ref` argument such as `long.TryParse(text, out elapsed)`), a `Stopwatch` written to output or a log, a duration stored in a field, the elapsed time of a fake clock, and a property of another type named like elapsed time.
 
 ### TIMEA006
 

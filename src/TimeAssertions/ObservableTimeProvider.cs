@@ -336,9 +336,9 @@ public class ObservableTimeProvider : TimeProvider
 
     /// <summary>
     /// Starts an operation and waits until at least <paramref name="count"/> timers have been created through this
-    /// provider since it started; returns the operation's task, still running. For an operation that waits on a timer,
-    /// such as a call held at a gate with a deadline: counting starts just before <paramref name="start"/> runs, so the
-    /// timers created earlier need no counting.
+    /// provider since it started; returns the operation's task without waiting for it to complete. For an operation that
+    /// waits on a timer, such as a call held at a gate with a deadline: counting starts just before
+    /// <paramref name="start"/> runs, so the timers created earlier need no counting.
     /// </summary>
     /// <param name="start">Starts the operation and returns its task, for example <c>() => client.PublishAsync(message, ct)</c>.
     /// It runs on the calling thread.</param>
@@ -370,8 +370,9 @@ public class ObservableTimeProvider : TimeProvider
     /// <exception cref="InvalidOperationException"><paramref name="start"/> returned <see langword="null"/>, or the
     /// operation completed successfully before <paramref name="count"/> timers were created.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the operation
-    /// started (it is then not started), or before the timers were created while the operation was still running; the
-    /// message says how many timers were created. Also the operation's own cancellation, when it was canceled first.</exception>
+    /// started (it is then not started), or while the operation was still running, before the wait saw
+    /// <paramref name="count"/> timers created (also when the operation created them after the cancellation); the message
+    /// says how many timers were created. Also the operation's own cancellation, when it was canceled first.</exception>
     [SuppressMessage(
         "Usage",
         "VSTHRD003:Avoid awaiting foreign Tasks",
@@ -390,17 +391,23 @@ public class ObservableTimeProvider : TimeProvider
             ?? throw new InvalidOperationException("The start delegate returned null instead of the operation's task.");
 
         // The wait for the timers ends with the call: it is canceled and awaited here, so none outlives it.
+        bool waitCanceled;
         using (var timerWait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
         {
             var created = WaitUntilAsync(provider => provider.TimersCreatedCount - mark >= count, timerWait.Token);
             _ = await Task.WhenAny(created, operation).ConfigureAwait(false);
+
+            // Only the caller's token can have canceled the wait yet: the call cancels it just below.
+            waitCanceled = created.IsCanceled;
             await timerWait.CancelAsync().ConfigureAwait(false);
             await created.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
 
-        // The count decides, whichever task ended the wait: a timer created just before the operation completed counts.
+        // A token canceled while the operation runs ends the call, as the token is checked first in WaitUntilAsync, even
+        // when the count is reached by then. Otherwise the count decides, whichever task ended the wait: a timer created
+        // just before the operation completed counts.
         var since = TimersCreatedCount - mark;
-        if (since >= count)
+        if (since >= count && (!waitCanceled || operation.IsCompleted))
         {
             return operation;
         }
@@ -414,12 +421,21 @@ public class ObservableTimeProvider : TimeProvider
                     $"The operation completed before {count} timer(s) were created after it started: {since} timer(s) were created."));
         }
 
-        throw new OperationCanceledException(
-            string.Create(
-                CultureInfo.InvariantCulture,
-                $"Waited for {count} timer(s) created after the operation started, but {since} timer(s) were created before the wait was canceled; the operation is still running."),
-            cancellationToken);
+        throw new OperationCanceledException(StartCanceledMessage(count, since), cancellationToken);
     }
+
+    /// <summary>Describes the cancellation of <see cref="StartAndWaitForTimersCreatedAsync"/> while the operation runs.</summary>
+    /// <param name="count">The number of timers waited for.</param>
+    /// <param name="since">The number of timers created since the operation started.</param>
+    /// <returns>The message: how many timers were awaited and created, and that the operation is still running.</returns>
+    private static string StartCanceledMessage(long count, long since)
+        => since < count
+            ? string.Create(
+                CultureInfo.InvariantCulture,
+                $"Waited for {count} timer(s) created after the operation started, but {since} timer(s) were created before the wait was canceled; the operation is still running.")
+            : string.Create(
+                CultureInfo.InvariantCulture,
+                $"Waited for {count} timer(s) created after the operation started; {since} timer(s) were created, but the token was canceled first; the operation is still running.");
 
     /// <summary>
     /// Waits until <paramref name="read"/> reaches <paramref name="count"/>, and on cancellation throws an
