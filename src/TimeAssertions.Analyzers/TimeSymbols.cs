@@ -183,7 +183,7 @@ internal sealed class TimeSymbols
     /// <summary>
     /// Whether <paramref name="invocation"/> waits in real time: <c>Thread.Sleep</c>, or <c>Task.Delay</c> without a
     /// <c>TimeProvider</c> (or, when <paramref name="systemProviderCounts"/>, on <c>TimeProvider.System</c>). A delay of
-    /// zero, an infinite one that only its token ends, and a delay that is a bound (see <see cref="IsBoundOfWhenAny"/>) are
+    /// zero, an infinite one, and a delay that is a bound (see <see cref="IsBoundOfWhenAny"/>) are
     /// not real-time waits.
     /// </summary>
     /// <param name="invocation">The invocation.</param>

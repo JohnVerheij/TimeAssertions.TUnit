@@ -13,12 +13,15 @@ namespace TimeAssertions.Analyzers;
 /// Reports <c>TIMEA004</c> (warning) for a fake clock moved inside a delegate that a poll evaluates again on every
 /// retry: the source of TUnit's <c>Eventually</c> or <c>WaitsFor</c> (the delegate given to <c>Assert.That</c>) and its
 /// assertion builder, the condition of <c>SpinWait.SpinUntil</c>, of <c>WaitUntilAsync</c>, and of <c>AdvanceUntilAsync</c>.
-/// A lambda or method group counts where it is called or given to a call, also through <c>?:</c>, <c>??</c> and a local
-/// delegate the poll calls, and a local function where it is called. A delegate that is only stored does not count; one
-/// given to a call counts even when the callee only stores it; a lambda converted to an expression tree does not count.
-/// A call to a method declared in the same file that moves a fake clock when it runs, directly or through other methods
-/// of the file, is reported at that call, and a lambda or method group that a local declared outside the poll holds is
-/// reported at the local in the poll.
+/// A lambda or method group counts where it is called or given to a call or a constructor (not as an
+/// <see langword="out"/> argument), also through <c>?:</c>, <c>??</c>, a delegate <c>+</c> and a local delegate the poll
+/// calls, and a local function where it is called. A local delegate holds, where it is read, the value of its last
+/// <c>=</c> before the read and of each <c>+=</c> and <c>??=</c> after it, less what a <c>-=</c> of a local or a method
+/// group removes; the order is the order of the text. A delegate that is only stored does not count; one given to a call
+/// counts even when the callee only stores it; a lambda converted to an expression tree does not count. A call to a
+/// method declared in the same file that moves a fake clock when it runs, directly or through other methods of the file,
+/// is reported at that call, and a lambda or method group that a local declared outside the poll holds is reported at
+/// the local in the poll. A poll inside a poll is reported once, by the inner poll.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ClockMovedInPollAnalyzer : DiagnosticAnalyzer
@@ -72,7 +75,8 @@ public sealed class ClockMovedInPollAnalyzer : DiagnosticAnalyzer
         pending.Push(method.OriginalDefinition);
         while (pending.Count > 0)
         {
-            foreach (var (_, called) in Bodies(pending.Pop(), model, root, cancellationToken).SelectMany(Calls))
+            cancellationToken.ThrowIfCancellationRequested();
+            foreach (var (_, called) in Bodies(pending.Pop(), model, root, cancellationToken).SelectMany(body => Calls(body, polledBy: null, cancellationToken)))
             {
                 if (symbols.MovesFakeClock(called))
                 {
@@ -90,14 +94,15 @@ public sealed class ClockMovedInPollAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>Gets the operations of the declarations of <paramref name="method"/> in the file of
-    /// <paramref name="root"/>: none for a method declared elsewhere or in metadata.</summary>
+    /// <paramref name="root"/>: none for a method declared elsewhere or in metadata. A call of a partial method binds to
+    /// its declaration, so the implementation's body is read.</summary>
     /// <param name="method">The method.</param>
     /// <param name="model">The semantic model of the file.</param>
     /// <param name="root">The root of the file's syntax tree.</param>
     /// <param name="cancellationToken">The analysis's token.</param>
     /// <returns>The operations of its declarations.</returns>
     private static IEnumerable<IOperation> Bodies(IMethodSymbol method, SemanticModel model, SyntaxNode root, CancellationToken cancellationToken)
-        => method.DeclaringSyntaxReferences
+        => (method.PartialImplementationPart ?? method).DeclaringSyntaxReferences
             .Where(reference => reference.SyntaxTree == root.SyntaxTree)
 
             // The innermost node of the span: a local function of top-level statements shares its span with the global
@@ -108,16 +113,59 @@ public sealed class ClockMovedInPollAnalyzer : DiagnosticAnalyzer
     /// <summary>Gets the calls that run when <paramref name="code"/> runs, with the method each one runs, and the
     /// method groups that run with it: see <see cref="RunSites"/>.</summary>
     /// <param name="code">The code, such as a method's body or a polled delegate.</param>
+    /// <param name="polledBy">Gets the delegates that an invocation polls when it is a poll itself, or
+    /// <see langword="null"/> to enter the delegates of every call, as in a method's body.</param>
+    /// <param name="cancellationToken">The analysis's token.</param>
     /// <returns>Each call, or method group, or the local in the poll it is reported at, and its method.</returns>
-    private static List<(IOperation At, IMethodSymbol Method)> Calls(IOperation code) => new RunSites(code).Walk();
+    private static List<(IOperation At, IMethodSymbol Method)> Calls(
+        IOperation code,
+        Func<IInvocationOperation, IEnumerable<IOperation>>? polledBy,
+        CancellationToken cancellationToken)
+        => new RunSites(code, polledBy, cancellationToken).Walk();
+
+    /// <summary>How an assignment changes the delegates a local holds.</summary>
+    private enum Change
+    {
+        /// <summary><c>=</c>, or the declaration's initializer: the local holds only the value.</summary>
+        Set,
+
+        /// <summary><c>+=</c> or <c>??=</c>: the local may hold the value too.</summary>
+        Add,
+
+        /// <summary><c>-=</c>: removes the last <c>+=</c> of the same local or method group.</summary>
+        Remove,
+    }
+
+    /// <summary>An assignment to a local delegate.</summary>
+    /// <param name="end">The end of the assignment in the source: a read after it sees the change.</param>
+    /// <param name="change">How it changes what the local holds.</param>
+    /// <param name="value">The assigned value.</param>
+    /// <param name="named">The local or method group that a <c>+=</c> adds or a <c>-=</c> removes, or
+    /// <see langword="null"/> for a lambda, which cannot be removed by value, and for the other assignments.</param>
+    private sealed class LocalAssignment(int end, Change change, IOperation value, ISymbol? named)
+    {
+        /// <summary>Gets the end of the assignment in the source.</summary>
+        public int End { get; } = end;
+
+        /// <summary>Gets how it changes what the local holds.</summary>
+        public Change Change { get; } = change;
+
+        /// <summary>Gets the assigned value.</summary>
+        public IOperation Value { get; } = value;
+
+        /// <summary>Gets the local or method group a <c>+=</c> adds or a <c>-=</c> removes.</summary>
+        public ISymbol? Named { get; } = named;
+    }
 
     /// <summary>
-    /// Walks the code that runs when a piece of code runs, without recursion. A delegate runs where it is called or given
-    /// to a call: every operation of the code is visited, but the body of a lambda only through a run site (an argument of
-    /// an invocation, the delegate a delegate invocation calls, or the code itself), and a local function only where it is
-    /// called. Entering a run site resolves the delegates its value can hold: through delegate creations, conversions to a
-    /// delegate type, both branches of <c>?:</c>, both operands of <c>??</c>, the value before a <c>?.</c>, and the values
-    /// assigned to a local delegate anywhere in the code's tree, each local once.
+    /// Walks the code that runs when a piece of code runs, without recursion, in source order. A delegate runs where it is
+    /// called or given to a call: every operation of the code is visited, but the body of a lambda only through a run site
+    /// (an argument of an invocation or an object creation, except an <see langword="out"/> argument, the delegate a
+    /// delegate invocation calls, or the code itself), and a local function only where it is called. The delegates that
+    /// a poll met inside the code polls itself are left to that poll. Entering a run site resolves the delegates its value
+    /// can hold: through delegate creations, conversions to a delegate type, both branches of <c>?:</c>, both operands of
+    /// <c>??</c> and of a delegate <c>+</c>, the value before a <c>?.</c>, and the values a local delegate holds where it
+    /// is read, each value once.
     /// </summary>
     private sealed class RunSites
     {
@@ -127,22 +175,39 @@ public sealed class ClockMovedInPollAnalyzer : DiagnosticAnalyzer
         /// <summary>The root of the code's tree, which holds the assignments of its locals.</summary>
         private readonly IOperation _root;
 
+        /// <summary>Gets the delegates that an invocation polls when it is a poll itself, or <see langword="null"/>.</summary>
+        private readonly Func<IInvocationOperation, IEnumerable<IOperation>>? _polledBy;
+
+        /// <summary>The analysis's token.</summary>
+        private readonly CancellationToken _cancellationToken;
+
         /// <summary>The operations still to visit, or to enter as a run site, each with the operation in the code that a
         /// call found under it is reported at, or <see langword="null"/> to report the call where it is.</summary>
         private readonly Stack<(IOperation Operation, IOperation? Anchor, bool Enter)> _pending = new();
 
-        /// <summary>The local delegates already followed, so each is followed once, also through a cycle.</summary>
-        private readonly HashSet<ILocalSymbol> _locals = new(SymbolEqualityComparer.Default);
+        /// <summary>The delegates that a poll met inside the code polls, which that poll reports.</summary>
+        private readonly HashSet<IOperation> _innerPolled = [];
+
+        /// <summary>The values of local delegates already entered, so each is entered once.</summary>
+        private readonly HashSet<IOperation> _followed = [];
+
+        /// <summary>The assignments of each local delegate read, in the order they end.</summary>
+        private readonly Dictionary<ILocalSymbol, List<LocalAssignment>> _assignments = new(SymbolEqualityComparer.Default);
 
         /// <summary>The calls and method groups found.</summary>
         private readonly List<(IOperation At, IMethodSymbol Method)> _calls = [];
 
         /// <summary>Prepares the walk of <paramref name="code"/>.</summary>
         /// <param name="code">The code, such as a method's body or a polled delegate.</param>
-        public RunSites(IOperation code)
+        /// <param name="polledBy">Gets the delegates that an invocation polls when it is a poll itself, or
+        /// <see langword="null"/> to enter the delegates of every call.</param>
+        /// <param name="cancellationToken">The analysis's token.</param>
+        public RunSites(IOperation code, Func<IInvocationOperation, IEnumerable<IOperation>>? polledBy, CancellationToken cancellationToken)
         {
             _code = code;
             _root = AncestorsAndSelf(code).Last();
+            _polledBy = polledBy;
+            _cancellationToken = cancellationToken;
         }
 
         /// <summary>Walks the code: visits its operations, and enters it as a run site, the polled delegate it is.</summary>
@@ -153,6 +218,7 @@ public sealed class ClockMovedInPollAnalyzer : DiagnosticAnalyzer
             _pending.Push((_code, null, true));
             while (_pending.Count > 0)
             {
+                _cancellationToken.ThrowIfCancellationRequested();
                 var (operation, anchor, enter) = _pending.Pop();
                 if (enter)
                 {
@@ -180,18 +246,90 @@ public sealed class ClockMovedInPollAnalyzer : DiagnosticAnalyzer
 
         /// <summary>Gets the parts of a value that hold its delegates: the target of a delegate creation, the operand of a
         /// conversion to a delegate type (not to an expression tree), both branches of <c>?:</c>, both operands of
-        /// <c>??</c>, and the value before the <c>?.</c> of a conditional access.</summary>
+        /// <c>??</c> and of a delegate combination (<c>a + b</c> runs both), and the value before the <c>?.</c> of a
+        /// conditional access.</summary>
         /// <param name="value">The value.</param>
         /// <returns>Its parts, or none for a value of another kind.</returns>
         private static IOperation?[] Parts(IOperation value) => value switch
         {
             IDelegateCreationOperation creation => [creation.Target],
-            IConversionOperation conversion when conversion.Type!.TypeKind is TypeKind.Delegate => [conversion.Operand],
             IConditionalOperation conditional => [conditional.WhenTrue, conditional.WhenFalse],
             ICoalesceOperation coalesce => [coalesce.Value, coalesce.WhenNull],
             IConditionalAccessInstanceOperation instance => [Accessed(instance)],
+            _ => DelegateParts(value),
+        };
+
+        /// <summary>Gets the parts of a value of a delegate type: the operand of a conversion to it, and both operands of
+        /// a delegate combination.</summary>
+        /// <param name="value">The value.</param>
+        /// <returns>Its parts, or none for another value, such as a conversion to an expression tree.</returns>
+        private static IOperation?[] DelegateParts(IOperation value) => value switch
+        {
+            IConversionOperation conversion when IsDelegate(conversion) => [conversion.Operand],
+            IBinaryOperation binary when IsCombination(binary) => [binary.LeftOperand, binary.RightOperand],
             _ => [],
         };
+
+        /// <summary>Whether the value of an operation is a delegate; an expression tree is not.</summary>
+        /// <param name="operation">The operation, which has a type.</param>
+        /// <returns>Whether its type is a delegate type.</returns>
+        private static bool IsDelegate(IOperation operation) => operation.Type!.TypeKind is TypeKind.Delegate;
+
+        /// <summary>Whether a binary operation combines two delegates, <c>a + b</c>, which runs both.</summary>
+        /// <param name="binary">The binary operation.</param>
+        /// <returns>Whether it is a delegate <c>+</c>.</returns>
+        private static bool IsCombination(IBinaryOperation binary)
+            => binary.OperatorKind is BinaryOperatorKind.Add && IsDelegate(binary);
+
+        /// <summary>Gets the local or method group a value names, through a delegate creation: what a <c>-=</c> can
+        /// remove.</summary>
+        /// <param name="value">The value of a <c>+=</c> or <c>-=</c>.</param>
+        /// <returns>The local or method, or <see langword="null"/> for a lambda or another value.</returns>
+        private static ISymbol? Named(IOperation value)
+            => (value is IDelegateCreationOperation creation ? creation.Target : value) switch
+            {
+                ILocalReferenceOperation local => local.Local,
+                IMethodReferenceOperation method => method.Method,
+                _ => null,
+            };
+
+        /// <summary>Gets the assignment that <paramref name="operation"/> makes to <paramref name="local"/>: an
+        /// initializer or <c>=</c> sets it, <c>+=</c> and <c>??=</c> add to it, and <c>-=</c> removes from it.</summary>
+        /// <param name="operation">An operation of the code's tree.</param>
+        /// <param name="local">The local delegate.</param>
+        /// <returns>The assignment, or <see langword="null"/> when the operation does not assign the local.</returns>
+        private static LocalAssignment? AssignmentOf(IOperation operation, ILocalSymbol local) => operation switch
+        {
+            IVariableDeclaratorOperation declarator when TimeSymbols.Is(declarator.Symbol, local) && declarator.Initializer is { } initializer
+                => new(declarator.Syntax.Span.End, Change.Set, initializer.Value, named: null),
+            IAssignmentOperation assignment when Targets(assignment, local)
+                => new(assignment.Syntax.Span.End, ChangeOf(assignment), assignment.Value, NamedBy(assignment)),
+            _ => null,
+        };
+
+        /// <summary>Whether an assignment's target is <paramref name="local"/>: a simple, compound or <c>??=</c>
+        /// assignment of it, not a deconstruction, whose target is a tuple.</summary>
+        /// <param name="assignment">The assignment.</param>
+        /// <param name="local">The local.</param>
+        /// <returns>Whether it assigns the local.</returns>
+        private static bool Targets(IAssignmentOperation assignment, ILocalSymbol local)
+            => assignment.Target is ILocalReferenceOperation target && TimeSymbols.Is(target.Local, local);
+
+        /// <summary>Gets how an assignment of a local delegate changes what it holds.</summary>
+        /// <param name="assignment">A simple, compound or <c>??=</c> assignment.</param>
+        /// <returns><c>=</c> sets, <c>-=</c> removes, <c>+=</c> and <c>??=</c> add.</returns>
+        private static Change ChangeOf(IAssignmentOperation assignment) => assignment switch
+        {
+            ICompoundAssignmentOperation compound => compound.OperatorKind is BinaryOperatorKind.Subtract ? Change.Remove : Change.Add,
+            ICoalesceAssignmentOperation => Change.Add,
+            _ => Change.Set,
+        };
+
+        /// <summary>Gets the local or method group that a <c>+=</c> adds or a <c>-=</c> removes.</summary>
+        /// <param name="assignment">A simple, compound or <c>??=</c> assignment.</param>
+        /// <returns>The local or method, or <see langword="null"/> for a lambda and for <c>=</c> and <c>??=</c>.</returns>
+        private static ISymbol? NamedBy(IAssignmentOperation assignment)
+            => assignment is ICompoundAssignmentOperation ? Named(assignment.Value) : null;
 
         /// <summary>Gets the value that the <c>?.</c> of <paramref name="instance"/> accesses: the operation of the nearest
         /// conditional access whose part after the <c>?.</c> holds it. In <c>a?.B()?.C()</c> the instance of <c>B</c> sits
@@ -206,29 +344,46 @@ public sealed class ClockMovedInPollAnalyzer : DiagnosticAnalyzer
                 .First()
                 .Operation;
 
-        /// <summary>Visits an operation that runs: an invocation is a call, and its run sites are entered; its children
-        /// are visited, except the bodies of lambdas and local functions.</summary>
+        /// <summary>Visits an operation that runs: an invocation is a call, and the run sites of an invocation or an
+        /// object creation are entered, except the delegates that a poll among them polls itself; its children are visited,
+        /// except the bodies of lambdas and local functions.</summary>
         /// <param name="operation">The operation.</param>
         /// <param name="anchor">Where a call found under it is reported, or <see langword="null"/> for where it is.</param>
         private void Visit(IOperation operation, IOperation? anchor)
         {
-            if (operation is IInvocationOperation call)
+            switch (operation)
             {
-                _calls.Add((anchor ?? call, call.TargetMethod));
-                IEnumerable<IOperation?> sites = call.Arguments.Select(static argument => argument.Value);
-                if (call.TargetMethod.MethodKind is MethodKind.DelegateInvoke)
-                {
-                    sites = sites.Append(call.Instance);
-                }
+                case IInvocationOperation call:
+                    _calls.Add((anchor ?? call, call.TargetMethod));
+                    _innerPolled.UnionWith(_polledBy?.Invoke(call) ?? []);
+                    var sites = RunSitesOf(call.Arguments);
+                    if (call.TargetMethod.MethodKind is MethodKind.DelegateInvoke)
+                    {
+                        sites = sites.Append(call.Instance);
+                    }
 
-                Push(sites, anchor, enter: true);
+                    Push(sites, anchor, enter: true);
+                    break;
+                case IObjectCreationOperation creation:
+                    Push(RunSitesOf(creation.Arguments), anchor, enter: true);
+                    break;
             }
 
             Push(operation.ChildOperations.Where(static child => child is not (IAnonymousFunctionOperation or ILocalFunctionOperation)), anchor, enter: false);
         }
 
+        /// <summary>Gets the values of the arguments that are run sites: not an <see langword="out"/> argument, whose old
+        /// value the callee never reads, nor a delegate that a poll met inside the code polls itself.</summary>
+        /// <param name="arguments">The arguments of an invocation or an object creation.</param>
+        /// <returns>Their values.</returns>
+        private IEnumerable<IOperation?> RunSitesOf(ImmutableArray<IArgumentOperation> arguments)
+            => arguments
+                .Where(static argument => argument.Parameter?.RefKind is not RefKind.Out)
+                .Select(static argument => argument.Value)
+                .Where(value => !_innerPolled.Contains(value));
+
         /// <summary>Enters a run site: the body of a lambda it holds is visited, a method group it holds is a call, and
-        /// a local delegate it reads is followed to every value assigned to it.</summary>
+        /// a local delegate it reads is followed to the values it holds there.</summary>
         /// <param name="value">The value of the run site.</param>
         /// <param name="anchor">Where a call found under it is reported, or <see langword="null"/> for where it is.</param>
         private void Enter(IOperation value, IOperation? anchor)
@@ -241,8 +396,8 @@ public sealed class ClockMovedInPollAnalyzer : DiagnosticAnalyzer
                 case IMethodReferenceOperation reference:
                     _calls.Add((anchor ?? reference, reference.Method));
                     break;
-                case ILocalReferenceOperation local when local.Local.Type.TypeKind is TypeKind.Delegate && _locals.Add(local.Local):
-                    EnterAssignedValues(local, anchor);
+                case ILocalReferenceOperation local when local.Local.Type.TypeKind is TypeKind.Delegate:
+                    EnterHeldValues(local, anchor);
                     break;
                 default:
                     Push(Parts(value), anchor, enter: true);
@@ -250,40 +405,76 @@ public sealed class ClockMovedInPollAnalyzer : DiagnosticAnalyzer
             }
         }
 
-        /// <summary>Enters every value assigned to a local delegate in the code's tree: its initializer, and the values of
-        /// <c>=</c>, <c>+=</c> and <c>??=</c>. A value outside the code, such as a lambda declared before the poll, is
-        /// reported at the local in the code, unless an earlier anchor holds.</summary>
+        /// <summary>Enters the values a local delegate holds where it is read, each value once. A value outside the code,
+        /// such as a lambda declared before the poll, is reported at the local in the code, unless an earlier anchor
+        /// holds.</summary>
         /// <param name="local">The read of the local.</param>
         /// <param name="anchor">Where a call found under it is reported, or <see langword="null"/> for where it is.</param>
-        private void EnterAssignedValues(ILocalReferenceOperation local, IOperation? anchor)
+        private void EnterHeldValues(ILocalReferenceOperation local, IOperation? anchor)
         {
             var span = _code.Syntax.Span;
-            foreach (var value in AssignedValues(local.Local))
+            foreach (var value in HeldValues(local).Where(_followed.Add))
             {
                 _pending.Push((value, anchor ?? (span.Contains(value.Syntax.Span) ? null : local), true));
             }
         }
 
-        /// <summary>Gets the values assigned to <paramref name="local"/> in the code's tree.</summary>
-        /// <param name="local">The local.</param>
-        /// <returns>The initializer, and the value of each assignment to it.</returns>
-        private IEnumerable<IOperation> AssignedValues(ILocalSymbol local)
-            => _root.Descendants()
-                .Select(operation => operation switch
+        /// <summary>
+        /// Gets the values a local delegate holds where it is read, in source order: the value of the last <c>=</c> (or the
+        /// initializer) that ends before the read, and of each <c>+=</c> and <c>??=</c> after it. A <c>-=</c> of a local or
+        /// a method group removes the last <c>+=</c> of the same one; a lambda cannot be removed by value. In a branch or a
+        /// loop, the assignment that comes last in the text counts, whichever runs.
+        /// </summary>
+        /// <param name="read">The read of the local.</param>
+        /// <returns>The values it holds there.</returns>
+        private List<IOperation> HeldValues(ILocalReferenceOperation read)
+        {
+            var before = AssignmentsOf(read.Local).Where(assignment => assignment.End <= read.Syntax.SpanStart).ToList();
+            var held = new List<LocalAssignment>();
+            foreach (var assignment in before.Skip(before.FindLastIndex(static assignment => assignment.Change is Change.Set)))
+            {
+                if (assignment.Change is not Change.Remove)
                 {
-                    IVariableDeclaratorOperation declarator when TimeSymbols.Is(declarator.Symbol, local) => declarator.Initializer?.Value,
-                    IAssignmentOperation assignment when assignment.Target is ILocalReferenceOperation target && TimeSymbols.Is(target.Local, local) => assignment.Value,
-                    _ => null,
-                })
-                .OfType<IOperation>();
+                    held.Add(assignment);
+                }
+                else if (assignment.Named is { } removed)
+                {
+                    var index = held.FindLastIndex(added => TimeSymbols.Is(added.Named, removed));
+                    if (index >= 0)
+                    {
+                        held.RemoveAt(index);
+                    }
+                }
+            }
 
-        /// <summary>Pushes the operations that are not <see langword="null"/>.</summary>
+            return held.ConvertAll(static assignment => assignment.Value);
+        }
+
+        /// <summary>Gets the assignments of <paramref name="local"/> in the code's tree, in the order they end, read once
+        /// per walk.</summary>
+        /// <param name="local">The local.</param>
+        /// <returns>Its assignments.</returns>
+        private List<LocalAssignment> AssignmentsOf(ILocalSymbol local)
+        {
+            if (!_assignments.TryGetValue(local, out var assignments))
+            {
+                assignments = [.. _root.Descendants()
+                    .Select(operation => AssignmentOf(operation, local))
+                    .OfType<LocalAssignment>()
+                    .OrderBy(static assignment => assignment.End)];
+                _assignments.Add(local, assignments);
+            }
+
+            return assignments;
+        }
+
+        /// <summary>Pushes the operations that are not <see langword="null"/>, so that they are taken in their order.</summary>
         /// <param name="operations">The operations.</param>
         /// <param name="anchor">Where a call found under them is reported.</param>
         /// <param name="enter">Whether they are entered as run sites, rather than visited.</param>
         private void Push(IEnumerable<IOperation?> operations, IOperation? anchor, bool enter)
         {
-            foreach (var operation in operations.OfType<IOperation>())
+            foreach (var operation in operations.OfType<IOperation>().Reverse())
             {
                 _pending.Push((operation, anchor, enter));
             }
@@ -355,7 +546,8 @@ public sealed class ClockMovedInPollAnalyzer : DiagnosticAnalyzer
         private IEnumerable<IOperation> PolledDelegates(IInvocationOperation poll)
         {
             var delegates = DelegateArguments(poll);
-            if (TimeSymbols.SkipConversions(poll.Arguments[0].Value) is IInvocationOperation that
+            var source = TimeSymbols.Argument(poll, poll.TargetMethod.Parameters[0]).Value;
+            if (TimeSymbols.SkipConversions(source) is IInvocationOperation that
                 && string.Equals(that.TargetMethod.Name, "That", StringComparison.Ordinal)
                 && TimeSymbols.Is(that.TargetMethod.ContainingType, symbols.Assert))
             {
@@ -364,6 +556,13 @@ public sealed class ClockMovedInPollAnalyzer : DiagnosticAnalyzer
 
             return delegates;
         }
+
+        /// <summary>Gets the delegates that an invocation met inside a polled delegate polls itself: its own analysis
+        /// reports them, so the enclosing poll does not report the same move again.</summary>
+        /// <param name="call">The invocation.</param>
+        /// <returns>The delegates it polls, or none for a call that is not a poll.</returns>
+        private IEnumerable<IOperation> InnerPolled(IInvocationOperation call)
+            => IsPoll(call.TargetMethod) ? PolledDelegates(call) : [];
 
         /// <summary>
         /// Finds the calls that run inside <paramref name="polled"/> and move a fake clock, directly or through a method
@@ -381,7 +580,7 @@ public sealed class ClockMovedInPollAnalyzer : DiagnosticAnalyzer
             SemanticModel? model,
             SyntaxNode root,
             CancellationToken cancellationToken)
-            => Calls(polled)
+            => Calls(polled, InnerPolled, cancellationToken)
                 .Where(call => symbols.MovesFakeClock(call.Method) || BodyMovesFakeClock(call.Method, model, root, symbols, cancellationToken))
                 .GroupBy(static call => call.At)
                 .Select(static group => (group.Key.Syntax.GetLocation(), group.First().Method));

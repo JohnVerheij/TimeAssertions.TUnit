@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
@@ -15,11 +14,12 @@ namespace TimeAssertions.Analyzers;
 /// Reports <c>TIMEA005</c> (info) when the value given to TUnit's <c>Assert.That</c> is a duration measured with a
 /// <c>Stopwatch</c> (<c>Elapsed</c>, <c>ElapsedMilliseconds</c>, <c>ElapsedTicks</c>, <c>Stopwatch.GetElapsedTime</c>) or
 /// with <c>TimeProvider.System.GetElapsedTime</c>: the read itself, through conversions, members of the
-/// <c>TimeSpan</c> and operators, returned by a lambda, or held by a local whose last assignment before the read is such a
-/// value. A read that is only an argument of another call or constructor, or part of an interpolated string, does not make
-/// the value a measured duration. A local passed as an <see langword="out"/> or <see langword="ref"/> argument holds the
-/// callee's value afterwards, and one assigned by a deconstruction the matching element of a tuple literal, or a value
-/// that is not followed.
+/// <c>TimeSpan</c> and operators, returned by a lambda, passed on by an assignment, or held by a local whose last
+/// assignment before the read is such a value. A read that is only an argument of another call or constructor, or part of
+/// an interpolated string, does not make the value a measured duration. A local given to an <see langword="out"/> or
+/// <see langword="ref"/> parameter, also as the receiver of a <c>ref this</c> extension method, holds the callee's value
+/// afterwards (an <see langword="in"/> or <c>ref readonly</c> parameter leaves it as it is), and one assigned by a
+/// deconstruction the matching element of a tuple literal, or a value that is not followed.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
@@ -130,19 +130,19 @@ public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
             return null;
         }
 
-        /// <summary>Records a local overwritten by the call it is an <see langword="out"/> or <see langword="ref"/> argument
-        /// of: after the call it holds the callee's value, which is not followed. The overwrite takes effect at the end of
-        /// the argument list, so a later argument of the same call still reads the earlier value, and the initializer of
-        /// an object creation, which runs after the constructor, reads the new one. The syntax of an
-        /// <see langword="out"/> or <see langword="ref"/> argument always sits in an argument list.</summary>
+        /// <summary>Records a local overwritten by the call it is given to for an <see langword="out"/> or
+        /// <see langword="ref"/> parameter, also as the receiver of a <c>ref this</c> extension method: after the call it
+        /// holds the callee's value, which is not followed. The parameter decides, not the keyword at the call: an
+        /// <see langword="in"/> or <c>ref readonly</c> parameter cannot overwrite the local, even when the call writes
+        /// <see langword="ref"/>. An <c>__arglist</c> argument has no parameter.</summary>
         /// <param name="operation">The argument.</param>
         /// <param name="argument">Not used.</param>
         /// <returns><see langword="null"/>.</returns>
         public override object? VisitArgument(IArgumentOperation operation, object? argument)
         {
-            if (operation.Value is ILocalReferenceOperation local && IsOutOrRef(operation.Syntax))
+            if (operation.Parameter?.RefKind is RefKind.Ref or RefKind.Out && operation.Value is ILocalReferenceOperation local)
             {
-                _assignments.Enqueue(new Assignment(local.Local, operation.Syntax.Parent!.Span.End, operation));
+                _assignments.Enqueue(new Assignment(local.Local, OverwriteEnd(operation), operation));
             }
 
             return null;
@@ -214,13 +214,17 @@ public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
             }
         }
 
-        /// <summary>Whether an argument is written <c>out x</c> or <c>ref x</c>, so the callee can overwrite the local; an
-        /// <see langword="in"/> argument, a plain one, and the receiver of an extension method cannot.</summary>
-        /// <param name="syntax">The syntax of the argument.</param>
-        /// <returns>Whether it is an <see langword="out"/> or <see langword="ref"/> argument.</returns>
-        private static bool IsOutOrRef(SyntaxNode syntax)
-            => syntax is ArgumentSyntax { RefKindKeyword: var keyword }
-                && (keyword.IsKind(SyntaxKind.OutKeyword) || keyword.IsKind(SyntaxKind.RefKeyword));
+        /// <summary>Gets where the overwrite of an <see langword="out"/> or <see langword="ref"/> argument takes effect: at
+        /// the end of the argument list it is written in, so a later argument of the same call still reads the earlier
+        /// value and the initializer of an object creation, which runs after the constructor, reads the new one; for the
+        /// receiver of a <c>ref this</c> extension method, which has no argument list of its own, at the end of the
+        /// call.</summary>
+        /// <param name="argument">The argument.</param>
+        /// <returns>The position from which a read sees the callee's value.</returns>
+        private static int OverwriteEnd(IArgumentOperation argument)
+            => argument.Syntax is ArgumentSyntax
+                ? argument.Syntax.Parent!.Span.End
+                : argument.Parent!.Syntax.Span.End;
     }
 
     /// <summary>
@@ -331,7 +335,8 @@ public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
         /// <summary>
         /// Decides one step of the walk: whether <paramref name="operation"/> is itself a measured duration, and otherwise
         /// pushes the operations its value derives from: the operands of a conversion or an operator, the instance of a
-        /// <c>TimeSpan</c> member, the values a lambda returns.
+        /// <c>TimeSpan</c> member, the value an assignment passes on (<c>a = b = stopwatch.Elapsed</c>), the values a lambda
+        /// returns.
         /// </summary>
         /// <param name="operation">The operation.</param>
         /// <param name="pending">The operations still to walk.</param>
@@ -354,6 +359,9 @@ public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
                     return IsElapsedTimeCall(call);
                 case ILocalReferenceOperation local:
                     return ReadsMeasured(local);
+                case ISimpleAssignmentOperation assignment:
+                    pending.Push(assignment.Value);
+                    return false;
                 case IDelegateCreationOperation { Target: IAnonymousFunctionOperation function }:
                     PushAll(OwnReturns(function.Body).Select(static returned => returned.ReturnedValue), pending);
                     return false;

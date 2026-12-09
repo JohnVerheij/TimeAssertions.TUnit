@@ -125,6 +125,12 @@ internal sealed class StopwatchDurationAssertedAnalyzerTests
 
             public static void Show(in long value) => Console.WriteLine(value);
 
+            public static void Peek(ref readonly long value) => Console.WriteLine(value);
+
+            public static void Clear(this ref long value) => value = 0;
+
+            public static bool Va(__arglist) => true;
+
             public static int Twice(this int value) => value * 2;
         }
 
@@ -192,6 +198,37 @@ internal sealed class StopwatchDurationAssertedAnalyzerTests
                     (took, first) = (first, took);
                     await Assert.That({|TIMEA005:took|}).IsGreaterThan(TimeSpan.Zero);
                     await Assert.That(first).IsEqualTo(TimeSpan.Zero);
+                }
+            }
+            """], cancellationToken);
+
+    /// <summary>The parameter decides an overwrite, not the keyword at the call: the receiver of a <c>ref this</c>
+    /// extension method holds the callee's value after the call, while a <c>ref readonly</c> or <see langword="in"/>
+    /// parameter given <c>ref elapsed</c>, and an <c>__arglist</c>, leave the value as it is. A chained assignment passes the
+    /// measured value on to each local.</summary>
+    [Test]
+    public Task ParameterDecidesTheOverwrite_AndChainsPassTheValueOn(CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyAsync(new StopwatchDurationAssertedAnalyzer(), [AnalyzerHarness.Usings + Overwriters + """
+            public class Overwrites
+            {
+                [Test]
+                public async Task Test()
+                {
+                    var sw = Stopwatch.StartNew();
+                    var elapsed = sw.ElapsedMilliseconds;
+                    elapsed.Clear();
+                    await Assert.That(elapsed).IsEqualTo(0L);
+                    elapsed = sw.ElapsedMilliseconds;
+                    Refs.Peek(ref elapsed);
+                    await Assert.That({|TIMEA005:elapsed|}).IsGreaterThan(0L);
+                    Refs.Show(ref elapsed);
+                    await Assert.That({|TIMEA005:elapsed|}).IsGreaterThan(0L);
+                    _ = Refs.Va(__arglist(elapsed));
+                    await Assert.That({|TIMEA005:elapsed|}).IsGreaterThan(0L);
+                    long first, second;
+                    first = second = sw.ElapsedMilliseconds;
+                    await Assert.That({|TIMEA005:first|}).IsGreaterThan(0L);
+                    await Assert.That({|TIMEA005:second|}).IsGreaterThan(0L);
                 }
             }
             """], cancellationToken);

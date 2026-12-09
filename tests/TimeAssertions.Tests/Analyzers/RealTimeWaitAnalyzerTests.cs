@@ -38,7 +38,7 @@ internal sealed class RealTimeWaitAnalyzerTests
             }
             """], cancellationToken);
 
-    /// <summary>A delay of zero, an infinite delay that only its token ends, a delay on any <c>TimeProvider</c> (the
+    /// <summary>A delay of zero, an infinite delay (with or without a token), a delay on any <c>TimeProvider</c> (the
     /// system clock included, outside a member that moves a fake clock), and methods of other types named <c>Sleep</c> or
     /// <c>Delay</c> are left alone.</summary>
     [Test]

@@ -1,3 +1,4 @@
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 using TimeAssertions.Analyzers;
@@ -258,7 +259,7 @@ internal sealed class ClockMovedInPollAnalyzerTests
             }
             """], cancellationToken);
 
-    /// <summary>A local delegate the poll calls is followed to every value assigned to it: an initializer, a later
+    /// <summary>A local delegate the poll calls is followed to the values it holds there: an initializer, a later
     /// assignment, a <c>+=</c>, a method group, and another local delegate. A value declared before the poll is reported
     /// once, at the local in the poll (called, through <c>Invoke</c>, through <c>?.</c> also in a chain, or given as the
     /// condition); a local declared and called inside the poll is reported at the move.</summary>
@@ -335,6 +336,191 @@ internal sealed class ClockMovedInPollAnalyzerTests
                 private static bool Holds(System.Linq.Expressions.Expression<Action> e) => true;
             }
             """], cancellationToken);
+
+    /// <summary>A local delegate holds, where the poll reads it, the value of its last <c>=</c> before the read and each
+    /// <c>+=</c> after it: a mover assigned after the poll, a mover replaced before it, and a mover added and removed
+    /// again with <c>-=</c> (a local or a method group) are left alone.</summary>
+    [Test]
+    public Task LocalDelegateValuesAfterOrReplaced_AreLeftAlone(CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyAsync(new ClockMovedInPollAnalyzer(), [AnalyzerHarness.Usings + """
+            public class Polls
+            {
+                private static readonly TimeSpan Step = TimeSpan.FromSeconds(1);
+                private readonly FakeTimeProvider _clock = new();
+
+                [Test]
+                public async Task Test(CancellationToken ct)
+                {
+                    var time = new ObservableFakeTimeProvider();
+                    Func<Task> act = () => Task.CompletedTask;
+                    await time.WaitUntilAsync(p => { _ = act(); return true; }, ct);
+                    act = () => time.AdvanceAndSettleAsync(Step, ct);
+                    await act();
+
+                    Func<bool> swapped = () => { _clock.Advance(Step); return true; };
+                    swapped = () => true;
+                    SpinWait.SpinUntil(() => swapped());
+
+                    Action mover = () => _clock.Advance(Step);
+                    Action handler = () => { };
+                    handler += mover;
+                    handler();
+                    handler -= mover;
+                    SpinWait.SpinUntil(() => { handler(); return true; });
+
+                    Action grouped = () => { };
+                    grouped += Move;
+                    grouped();
+                    grouped -= Move;
+                    SpinWait.SpinUntil(() => { grouped(); return true; });
+                }
+
+                private void Move() => _clock.Advance(Step);
+            }
+            """], cancellationToken);
+
+    /// <summary>A <c>-=</c> of a lambda removes nothing, nor does one of a local that was not added; a <c>??=</c> adds
+    /// its value; a read later in the poll sees a value assigned in the poll before it; and a local read twice is
+    /// reported once, at its first read.</summary>
+    [Test]
+    public Task LocalDelegateValuesThatStay_AreWarnings(CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyAsync(new ClockMovedInPollAnalyzer(), [AnalyzerHarness.Usings + """
+            public class Polls
+            {
+                private static readonly TimeSpan Step = TimeSpan.FromSeconds(1);
+                private readonly FakeTimeProvider _clock = new();
+
+                [Test]
+                public void Test()
+                {
+                    Action mover = () => { };
+                    Action lambdas = () => { };
+                    lambdas += () => _clock.Advance(Step);
+                    lambdas -= () => _clock.Advance(Step);
+                    Action unmatched = () => _clock.Advance(Step);
+                    unmatched -= mover;
+                    Func<bool>? lazy = null;
+                    lazy ??= () => { _clock.Advance(Step); return true; };
+                    Func<bool> move = () => { _clock.Advance(Step); return true; };
+                    SpinWait.SpinUntil(() => { {|TIMEA004:lambdas|}(); return true; });
+                    SpinWait.SpinUntil(() => { {|TIMEA004:unmatched|}(); return true; });
+                    SpinWait.SpinUntil(() => {|TIMEA004:lazy|}!());
+                    SpinWait.SpinUntil(() => {|TIMEA004:move|}() && move());
+                    SpinWait.SpinUntil(() =>
+                    {
+                        Func<bool> inside = () => true;
+                        _ = inside();
+                        inside = () => { {|TIMEA004:_clock.Advance(Step)|}; return true; };
+                        return inside();
+                    });
+                }
+            }
+            """], cancellationToken);
+
+    /// <summary>A poll inside a poll is reported once, by the inner poll: the outer one does not enter the delegates the
+    /// inner one polls, also the source of a TUnit poll.</summary>
+    [Test]
+    public Task NestedPolls_AreReportedOnce(CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyAsync(new ClockMovedInPollAnalyzer(), [AnalyzerHarness.Usings + """
+            public class Polls
+            {
+                private static readonly TimeSpan Limit = TimeSpan.FromSeconds(1);
+
+                [Test]
+                public async Task Test(CancellationToken ct)
+                {
+                    var clock = new FakeTimeProvider();
+                    var time = new ObservableFakeTimeProvider();
+                    var step = TimeSpan.FromSeconds(1);
+                    SpinWait.SpinUntil(() => SpinWait.SpinUntil(() => { {|TIMEA004:clock.Advance(step)|}; return true; }, 10));
+                    await time.WaitUntilAsync(p =>
+                    {
+                        _ = Assert.That(() => { {|TIMEA004:clock.Advance(step)|}; return 0; }).Eventually(a => a.IsEqualTo(0), Limit);
+                        return true;
+                    }, ct);
+                }
+            }
+            """], cancellationToken);
+
+    /// <summary>An argument of an object creation is a run site, a partial method of the same file is read from its
+    /// implementation, and the source of a TUnit poll is found by its parameter, also with named arguments in another
+    /// order.</summary>
+    [Test]
+    public Task ConstructorsPartialMethodsAndNamedArguments_AreWarnings(CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyAsync(new ClockMovedInPollAnalyzer(), [AnalyzerHarness.Usings + """
+            public partial class Polls
+            {
+                private static readonly TimeSpan Limit = TimeSpan.FromSeconds(1);
+                private readonly FakeTimeProvider _clock = new();
+
+                [Test]
+                public async Task Test(CancellationToken ct)
+                {
+                    var step = TimeSpan.FromSeconds(1);
+                    var count = 0;
+                    SpinWait.SpinUntil(() => { new Thread(() => {|TIMEA004:_clock.Advance(step)|}).Start(); return true; });
+                    SpinWait.SpinUntil(() => new Lazy<bool>(() => { {|TIMEA004:_clock.Advance(step)|}; return true; }).Value);
+                    SpinWait.SpinUntil(() => { {|TIMEA004:Move()|}; return true; });
+                    await AssertionExtensions.Eventually(
+                        assertionBuilder: a => a.IsEqualTo(1),
+                        source: Assert.That(() => { {|TIMEA004:_clock.Advance(step)|}; return count; }),
+                        timeout: Limit,
+                        cancellationToken: ct);
+                }
+
+                partial void Move();
+
+                partial void Move() => _clock.Advance(Limit);
+            }
+            """], cancellationToken);
+
+    /// <summary>A delegate combination runs both delegates and is reported at the one that moves the clock; an
+    /// <see langword="out"/> argument is not a run site, and neither are the other values given to a call.</summary>
+    [Test]
+    public Task CombinationsAndOutArguments_AreFollowedPrecisely(CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyAsync(new ClockMovedInPollAnalyzer(), [AnalyzerHarness.Usings + """
+            public class Polls
+            {
+                private static readonly TimeSpan Step = TimeSpan.FromSeconds(1);
+                private readonly FakeTimeProvider _clock = new();
+
+                [Test]
+                public void Test(int count)
+                {
+                    Func<bool> move = () => { _clock.Advance(Step); return true; };
+                    Func<bool> ready = () => true;
+                    Func<bool> check = () => { _clock.Advance(Step); return true; };
+                    SpinWait.SpinUntil({|TIMEA004:move|} + ready);
+                    SpinWait.SpinUntil(() => { Reset(out check); return check is not null; });
+                    SpinWait.SpinUntil(() => Va(__arglist(count)));
+                    SpinWait.SpinUntil(() => Math.Abs(count + 1) >= Math.Abs(count - 1));
+                }
+
+                private static void Reset(out Func<bool> check) => check = () => true;
+
+                private static bool Va(__arglist) => true;
+            }
+            """], cancellationToken);
+
+    /// <summary>The walk of a method's body stops when the analysis is canceled.</summary>
+    [Test]
+    public async Task BodyMovesFakeClock_Canceled_Throws(CancellationToken cancellationToken)
+    {
+        var compilation = AnalyzerHarness.Compile(AnalyzerHarness.Usings + """
+            public static class C
+            {
+                public static void Move(FakeTimeProvider clock) => clock.Advance(TimeSpan.FromSeconds(1));
+            }
+            """);
+        var method = (Microsoft.CodeAnalysis.IMethodSymbol)compilation.GetTypeByMetadataName("C")!.GetMembers("Move")[0];
+        var tree = compilation.SyntaxTrees[0];
+        var root = await tree.GetRootAsync(cancellationToken);
+        using var canceled = new CancellationTokenSource();
+        await canceled.CancelAsync();
+
+        await Assert.That(() => ClockMovedInPollAnalyzer.BodyMovesFakeClock(method, compilation.GetSemanticModel(tree), root, TimeSymbols.Create(compilation), canceled.Token))
+            .ThrowsExactly<OperationCanceledException>();
+    }
 
     /// <summary>The message names the move and the poll.</summary>
     [Test]

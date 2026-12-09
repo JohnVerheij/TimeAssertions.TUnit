@@ -466,7 +466,7 @@ async Task ConnectedAsync() =>
 
 If the record does not come, the call fails with `WillLog`'s message, because `AdvanceOnEachTimerUntilAsync` observes the task.
 
-#### Waiting for an operation's own timers
+#### Waiting for the timers created after an operation starts
 
 `TimersCreatedCount` counts every timer since the provider was created, so a test that waits for the timer of one operation, after others ran, reads the count first and adds to it. `StartAndWaitForTimersCreatedAsync` starts the operation and counts from there:
 
@@ -646,7 +646,7 @@ The package is for test projects only, so the rules read every file of a project
 
 ### TIMEA001
 
-**Real-time wait in test code** (Info). Reports `Thread.Sleep`, and `Task.Delay` without a `TimeProvider`. Exempt are only a delay that waits for nothing or that only its token ends: a constant `0` or `-1`, `TimeSpan.Zero`, `Timeout.Infinite` and `Timeout.InfiniteTimeSpan`; another way to write zero, such as `TimeSpan.FromMilliseconds(0)`, is reported. A real-time wait costs its full duration on every run, and on a loaded machine it is still a guess.
+**Real-time wait in test code** (Info). Reports `Thread.Sleep`, and `Task.Delay` without a `TimeProvider`. Exempt are only a delay that waits for nothing and an infinite one: a constant `0` or `-1`, `TimeSpan.Zero`, `Timeout.Infinite` and `Timeout.InfiniteTimeSpan`; another way to write zero, such as `TimeSpan.FromMilliseconds(0)`, is reported. A real-time wait costs its full duration on every run, and on a loaded machine it is still a guess.
 
 What to write instead:
 
@@ -696,7 +696,9 @@ Left alone: reads through a `TimeProvider`, `Stopwatch.GetTimestamp()`, `Environ
 - the condition of `SpinWait.SpinUntil`;
 - the condition of `WaitUntilAsync` and the `until` of `AdvanceUntilAsync`.
 
-A call there to a method of the same file that moves a fake clock, directly or through other methods of the file, is reported at that call, and so is such a method given to the poll as a method group (`SpinWait.SpinUntil(Move)`). A lambda or method group counts where it is called or given to a call (`Array.TrueForAll(steps, Move)`), also through `?:`, `??` and a local delegate the poll calls; one that a local declared before the poll holds is reported at the local in the poll (`move` in `move()`). A local function counts where it is called. A delegate that is only stored does not count, one given to a call counts even when the callee only stores it, and a lambda converted to an expression tree does not count.
+A call there to a method of the same file that moves a fake clock, directly or through other methods of the file (the implementation of a partial method included), is reported at that call, and so is such a method given to the poll as a method group (`SpinWait.SpinUntil(Move)`). A lambda or method group counts where it is called or given to a call or a constructor (`Array.TrueForAll(steps, Move)`, `new Thread(() => ...)`), except as an `out` argument, also through `?:`, `??`, a delegate combination (`move + ready`) and a local delegate the poll calls; one that a local declared before the poll holds is reported at the local in the poll (`move` in `move()`). A local function counts where it is called. A delegate that is only stored does not count, one given to a call or a constructor counts even when the callee only stores it, and a lambda converted to an expression tree does not count. A poll inside a poll is reported once, by the inner poll.
+
+A local delegate holds, where the poll reads it, the value of its last `=` (or its initializer) before the read and of each `+=` and `??=` after it: a mover assigned after the poll, or replaced before it, does not count. A `-=` of a local or a method group removes the last `+=` of the same one; a `-=` of a lambda removes nothing, as a lambda cannot be removed by value. The order is the order of the text: in a branch or a loop, the assignment written last before the read counts, whichever one runs.
 
 ```csharp no-compile
 // Reported: the clock moves once per retry.
@@ -706,11 +708,11 @@ await Assert.That(() => { fakeTime.Advance(TimeSpan.FromSeconds(1)); return serv
 
 Move the clock once, before the poll, or let a helper advance on the code's own timers: `AdvanceOnEachTimerUntilAsync(task, step, ct)`, or `AdvanceUntilAsync(step, until, maxAdvance, ct)` for a periodic timer.
 
-Left alone: a clock read in a poll (`() => time.TimerFireCount`), an advance before or after it, and a local function, lambda or method group that the poll or a method it calls only declares or stores in a variable. Not followed: a method of another file, a delegate held in a field, a property or a parameter, and an `Assert.That` source built outside the poll's own expression.
+Left alone: a clock read in a poll (`() => time.TimerFireCount`), an advance before or after it, and a local function, lambda or method group that the poll or a method it calls only declares or stores in a variable. Not followed: a method of another file, the body of a property getter or of a constructor of the same file, a delegate held in a field, a property or a parameter, and an `Assert.That` source built outside the poll's own expression.
 
 ### TIMEA005
 
-**Stopwatch duration asserted** (Info). Reports the value of TUnit's `Assert.That(...)` when it is a duration measured with `Stopwatch.Elapsed`, `ElapsedMilliseconds` or `ElapsedTicks`, `Stopwatch.GetElapsedTime(...)` or `TimeProvider.System.GetElapsedTime(...)`: the read itself, through a conversion, a member of the `TimeSpan` (`stopwatch.Elapsed.TotalMilliseconds`) or an operator (`stopwatch.Elapsed < budget`), returned by the asserted lambda itself (not by a lambda inside it), or held by a local of the same method whose last value before the read is one, also one added with a compound assignment (`total += stopwatch.Elapsed`), taken from a tuple literal by a deconstruction (`var (took, count) = (stopwatch.Elapsed, 3)`), or assigned inside the asserted lambda.
+**Stopwatch duration asserted** (Info). Reports the value of TUnit's `Assert.That(...)` when it is a duration measured with `Stopwatch.Elapsed`, `ElapsedMilliseconds` or `ElapsedTicks`, `Stopwatch.GetElapsedTime(...)` or `TimeProvider.System.GetElapsedTime(...)`: the read itself, through a conversion, a member of the `TimeSpan` (`stopwatch.Elapsed.TotalMilliseconds`) or an operator (`stopwatch.Elapsed < budget`), passed on by an assignment (`total = last = stopwatch.Elapsed`), returned by the asserted lambda itself (not by a lambda inside it), or held by a local of the same method whose last value before the read is one, also one added with a compound assignment (`total += stopwatch.Elapsed`), taken from a tuple literal by a deconstruction (`var (took, count) = (stopwatch.Elapsed, 3)`), or assigned inside the asserted lambda. The last value is the one written last before the read: in a branch or a loop, that assignment counts, whichever one runs.
 
 ```csharp no-compile
 // Reported.
@@ -727,7 +729,7 @@ await Assert.That(asyncOp).IsEqualTo(expectedResult).And.WithinTimeBudget(TimeSp
 
 For a lower bound ("it waits 5 s before it retries"), assert what the code scheduled on a fake clock, such as `HasTimerScheduled(TimeSpan.FromSeconds(5))`. The rule is information, not a warning, because a budget measures real time too.
 
-Left alone: a value that only takes a read as an argument of a call or a constructor (`new Outcome(items, stopwatch.Elapsed)`, `Math.Round(...)`) or in an interpolated string (`$"took {stopwatch.ElapsedMilliseconds} ms"`), a local whose later value is another one (assigned, deconstructed, or set by an `out` or `ref` argument such as `long.TryParse(text, out elapsed)`), a `Stopwatch` written to output or a log, a duration stored in a field, the elapsed time of a fake clock, and a property of another type named like elapsed time.
+Left alone: a value that only takes a read as an argument of a call or a constructor (`new Outcome(items, stopwatch.Elapsed)`, `Math.Round(...)`) or in an interpolated string (`$"took {stopwatch.ElapsedMilliseconds} ms"`), a local whose later value is another one (assigned, deconstructed, or set through an `out` or `ref` parameter such as `long.TryParse(text, out elapsed)`, also as the receiver of a `ref this` extension method; an `in` or `ref readonly` parameter leaves the value as it is, even when the call passes it with `ref`), a `Stopwatch` written to output or a log, a duration stored in a field, the elapsed time of a fake clock, and a property of another type named like elapsed time.
 
 ### TIMEA006
 

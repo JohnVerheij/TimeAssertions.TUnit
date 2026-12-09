@@ -406,14 +406,16 @@ public class ObservableTimeProvider : TimeProvider
 
         // A token canceled while the operation runs ends the call, as the token is checked first in WaitUntilAsync, even
         // when the count is reached by then. Otherwise the count decides, whichever task ended the wait: a timer created
-        // just before the operation completed counts.
+        // just before the operation completed counts. The operation's state is read once, before the count, so an
+        // operation that completes during these checks gets one outcome.
+        var completed = operation.IsCompleted;
         var since = TimersCreatedCount - mark;
-        if (since >= count && (!waitCanceled || operation.IsCompleted))
+        if (since >= count && (!waitCanceled || completed))
         {
             return operation;
         }
 
-        if (operation.IsCompleted)
+        if (completed)
         {
             await operation.ConfigureAwait(false);
             throw new InvalidOperationException(
