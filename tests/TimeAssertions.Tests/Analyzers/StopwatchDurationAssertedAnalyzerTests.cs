@@ -233,6 +233,33 @@ internal sealed class StopwatchDurationAssertedAnalyzerTests
             }
             """], cancellationToken);
 
+    /// <summary>A deconstruction writes left to right, so a local written twice holds the later value; either result of
+    /// <c>?:</c> is followed, its condition is not; and a compound assignment keeps a measured value measured.</summary>
+    [Test]
+    public Task DeconstructionOrderConditionalsAndCompounds_AreFollowed(CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyAsync(new StopwatchDurationAssertedAnalyzer(), [AnalyzerHarness.Usings + """
+            public class Durations
+            {
+                [Test]
+                public async Task Test(bool flag, TimeSpan budget)
+                {
+                    var sw = Stopwatch.StartNew();
+                    var sw1 = Stopwatch.StartNew();
+                    var sw2 = Stopwatch.StartNew();
+                    var twice = sw.ElapsedMilliseconds;
+                    (twice, twice) = (sw.ElapsedMilliseconds, 0L);
+                    await Assert.That(twice).IsEqualTo(0L);
+                    (twice, twice) = (0L, sw.ElapsedMilliseconds);
+                    await Assert.That({|TIMEA005:twice|}).IsGreaterThan(0L);
+                    await Assert.That({|TIMEA005:flag ? sw1.Elapsed : sw2.Elapsed|}).IsGreaterThan(TimeSpan.Zero);
+                    await Assert.That(sw.Elapsed > budget ? 1 : 0).IsEqualTo(0);
+                    var elapsed = sw.ElapsedMilliseconds;
+                    elapsed += 2;
+                    await Assert.That({|TIMEA005:elapsed|}).IsGreaterThan(0L);
+                }
+            }
+            """], cancellationToken);
+
     /// <summary>A deconstruction with more targets than tuple values, as while typing, does not crash the analyzer.</summary>
     [Test]
     public async Task DeconstructionWithMoreTargetsThanValues_DoesNotThrow(CancellationToken cancellationToken)

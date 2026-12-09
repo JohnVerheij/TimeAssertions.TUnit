@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -14,6 +15,11 @@ namespace TimeAssertions.Analyzers;
 /// </summary>
 internal sealed class TimeSymbols
 {
+    /// <summary>Whether each <c>Task.WhenAny</c> call met so far is given a task known not to be a delay, so the tasks of
+    /// a call are classified once. Weak keys let the operations of an analyzed member go; the table is safe for the
+    /// concurrent operation actions.</summary>
+    private readonly ConditionalWeakTable<IInvocationOperation, StrongBox<bool>> _boundedWaits = new();
+
     /// <summary>Resolves the symbols of <paramref name="compilation"/>.</summary>
     /// <param name="compilation">The compilation being analyzed.</param>
     private TimeSymbols(Compilation compilation)
@@ -214,22 +220,14 @@ internal sealed class TimeSymbols
 
     /// <summary>
     /// Whether <paramref name="operation"/> is given to <c>Task.WhenAny</c> together with at least one other task that is
-    /// not itself a <c>Task.Delay</c>: as an argument, or as an element of an array or a collection expression given to it.
-    /// It is then a bound on the wait for that task, not a wait of its own; given alone, or only with other delays, it is a
-    /// wait.
+    /// known not to be a <c>Task.Delay</c>: as an argument, or as an element of an array or a collection expression given
+    /// to it. It is then a bound on the wait for that task, not a wait of its own; given alone, only with other delays, or
+    /// with a spread (<c>..tasks</c>), whose tasks are not known, it is a wait. The call is checked first, and the tasks of
+    /// each <c>Task.WhenAny</c> are classified once, so a large array costs one pass.
     /// </summary>
     /// <param name="operation">The operation, such as a <c>Task.Delay</c> call.</param>
     /// <returns>Whether it is a bound of <c>Task.WhenAny</c>.</returns>
     public bool IsBoundOfWhenAny(IOperation operation)
-        => TasksGivenWith(operation).Any(task => !IsDelayCall(task))
-            && SkipArgumentWrappers(operation.Parent) is IArgumentOperation { Parent: IInvocationOperation call }
-            && IsWhenAny(call.TargetMethod);
-
-    /// <summary>Gets the tasks given together with <paramref name="operation"/>, itself included: the elements of its
-    /// array or collection expression, or the arguments of the call it is an argument of.</summary>
-    /// <param name="operation">The operation.</param>
-    /// <returns>The tasks, or none when the operation is not given to a call.</returns>
-    private static IEnumerable<IOperation> TasksGivenWith(IOperation operation)
     {
         var container = operation.Parent;
         while (container is IConversionOperation conversion)
@@ -237,20 +235,30 @@ internal sealed class TimeSymbols
             container = conversion.Parent;
         }
 
-        return container switch
-        {
-            IArrayInitializerOperation initializer => initializer.ElementValues,
-            ICollectionExpressionOperation collection => collection.Elements,
-            IArgumentOperation { Parent: IInvocationOperation call } => call.Arguments.Select(static argument => argument.Value),
-            _ => [],
-        };
+        return SkipArgumentWrappers(container) is IArgumentOperation { Parent: IInvocationOperation call }
+            && IsWhenAny(call.TargetMethod)
+            && _boundedWaits.GetValue(call, _ => new StrongBox<bool>(TasksGivenTo(container, call).Any(IsKnownNonDelayTask))).Value;
     }
 
-    /// <summary>Whether <paramref name="task"/> is a <c>Task.Delay</c> call, after conversions.</summary>
+    /// <summary>Gets the tasks given to a <c>Task.WhenAny</c>: the elements of the array or collection expression a task
+    /// is an element of, or the arguments of the call.</summary>
+    /// <param name="container">What holds one of its tasks, after conversions.</param>
+    /// <param name="call">The <c>Task.WhenAny</c> call.</param>
+    /// <returns>The tasks.</returns>
+    private static IEnumerable<IOperation> TasksGivenTo(IOperation? container, IInvocationOperation call) => container switch
+    {
+        IArrayInitializerOperation initializer => initializer.ElementValues,
+        ICollectionExpressionOperation collection => collection.Elements,
+        _ => call.Arguments.Select(static argument => argument.Value),
+    };
+
+    /// <summary>Whether <paramref name="task"/> is known not to be a <c>Task.Delay</c> call: not a delay after
+    /// conversions, and not a spread, whose tasks are not known.</summary>
     /// <param name="task">The task operation.</param>
-    /// <returns>Whether it is a delay.</returns>
-    private bool IsDelayCall(IOperation task)
-        => SkipConversions(task) is IInvocationOperation call && IsTaskDelay(call.TargetMethod);
+    /// <returns>Whether it is a task other than a delay.</returns>
+    private bool IsKnownNonDelayTask(IOperation task)
+        => task is not ISpreadOperation
+            && !(SkipConversions(task) is IInvocationOperation call && IsTaskDelay(call.TargetMethod));
 
     /// <summary>Skips the operations that only carry a value to an argument: conversions, and the array or collection of a
     /// <see langword="params"/> argument.</summary>

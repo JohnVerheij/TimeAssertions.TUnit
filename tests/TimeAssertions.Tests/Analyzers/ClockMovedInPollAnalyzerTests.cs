@@ -1,6 +1,10 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
 using TimeAssertions.Analyzers;
 
 namespace TimeAssertions.Tests.Analyzers;
@@ -502,6 +506,139 @@ internal sealed class ClockMovedInPollAnalyzerTests
             }
             """], cancellationToken);
 
+    /// <summary>A same-file helper that runs a poll of its own is not reported for a move inside that poll, which the inner
+    /// poll reports once; a helper that also moves the clock outside its poll is reported at the helper.</summary>
+    [Test]
+    public Task NestedPollsInHelpers_AreReportedOnce(CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyAsync(new ClockMovedInPollAnalyzer(), [AnalyzerHarness.Usings + """
+            public class Polls
+            {
+                private static readonly TimeSpan Step = TimeSpan.FromSeconds(1);
+                private readonly FakeTimeProvider _clock = new();
+
+                [Test]
+                public void Test()
+                {
+                    SpinWait.SpinUntil(Helper);
+                    SpinWait.SpinUntil(() => Helper());
+                    SpinWait.SpinUntil({|TIMEA004:MovesToo|});
+                }
+
+                private bool Helper()
+                {
+                    SpinWait.SpinUntil(() => { {|TIMEA004:_clock.Advance(Step)|}; return true; });
+                    return true;
+                }
+
+                private bool MovesToo()
+                {
+                    SpinWait.SpinUntil(() => true);
+                    _clock.Advance(Step);
+                    return true;
+                }
+            }
+            """], cancellationToken);
+
+    /// <summary>An assignment made inside a lambda or a local function that does not also hold the read, such as one that
+    /// is never called, is left out of what a local delegate holds; the same assignment in the method's body counts.</summary>
+    [Test]
+    public Task AssignmentsInOtherFunctions_AreLeftOut(CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyAsync(new ClockMovedInPollAnalyzer(), [AnalyzerHarness.Usings + """
+            public class Polls
+            {
+                private static readonly TimeSpan Step = TimeSpan.FromSeconds(1);
+                private readonly FakeTimeProvider _clock = new();
+
+                [Test]
+                public void Test()
+                {
+                    Func<bool> check = () => true;
+                    Action unused = () => check = () => { _clock.Advance(Step); return true; };
+                    SpinWait.SpinUntil(check);
+
+                    Func<bool> local = () => true;
+                    void Reassign() => local = () => { _clock.Advance(Step); return true; };
+                    SpinWait.SpinUntil(local);
+
+                    Func<bool> later = () => true;
+                    later = () => { _clock.Advance(Step); return true; };
+                    SpinWait.SpinUntil({|TIMEA004:later|});
+                }
+            }
+            """], cancellationToken);
+
+    /// <summary>A chain of 1,000 same-file helpers, each calling the next and the last moving the clock, is walked once
+    /// per poll: every call of a helper is reported, and the verdicts found on the way answer the later calls.</summary>
+    [Test]
+    public Task LongHelperChain_IsWalkedOncePerPoll(CancellationToken cancellationToken)
+    {
+        const int Length = 1_000;
+        var source = new StringBuilder(AnalyzerHarness.Usings)
+            .AppendLine("public class Chain { private readonly FakeTimeProvider _clock = new();")
+            .AppendLine("[Test] public void Test() { SpinWait.SpinUntil(() => {");
+        for (var index = 0; index < Length; index++)
+        {
+            source.AppendLine(CultureInfo.InvariantCulture, $"{{|TIMEA004:H{index}()|}};");
+        }
+
+        source.AppendLine("return true; }); }");
+        for (var index = 0; index < Length - 1; index++)
+        {
+            source.AppendLine(CultureInfo.InvariantCulture, $"private bool H{index}() => H{index + 1}();");
+        }
+
+        source.AppendLine(CultureInfo.InvariantCulture, $"private bool H{Length - 1}() {{ _clock.Advance(TimeSpan.FromSeconds(1)); return true; }} }}");
+        return AnalyzerHarness.VerifyAsync(new ClockMovedInPollAnalyzer(), [source.ToString()], cancellationToken);
+    }
+
+    /// <summary>The verdicts of one poll's helpers are reused: a quiet helper reached again is skipped, a cycle without a
+    /// move ends and is quiet, a helper that calls a known mover moves, and a cycle with a move marks both of its
+    /// methods.</summary>
+    [Test]
+    public Task KnownHelpersAndCycles_AreDecidedOnce(CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyAsync(new ClockMovedInPollAnalyzer(), [AnalyzerHarness.Usings + """
+            public class Helpers
+            {
+                private readonly FakeTimeProvider _clock = new();
+
+                [Test]
+                public void Test()
+                {
+                    SpinWait.SpinUntil(() =>
+                    {
+                        Quiet();
+                        CallsQuiet();
+                        A();
+                        {|TIMEA004:Move()|};
+                        {|TIMEA004:CallsMove()|};
+                        {|TIMEA004:C()|};
+                        {|TIMEA004:D()|};
+                        return true;
+                    });
+                }
+
+                private void Quiet() { }
+
+                private void CallsQuiet() => Quiet();
+
+                private void A() => B();
+
+                private void B() => A();
+
+                private void Move() => _clock.Advance(TimeSpan.FromSeconds(1));
+
+                private void CallsMove() => Move();
+
+                private void C() => D();
+
+                private void D()
+                {
+                    C();
+                    _clock.Advance(TimeSpan.FromSeconds(1));
+                }
+            }
+            """], cancellationToken);
+
     /// <summary>The walk of a method's body stops when the analysis is canceled.</summary>
     [Test]
     public async Task BodyMovesFakeClock_Canceled_Throws(CancellationToken cancellationToken)
@@ -518,7 +655,7 @@ internal sealed class ClockMovedInPollAnalyzerTests
         using var canceled = new CancellationTokenSource();
         await canceled.CancelAsync();
 
-        await Assert.That(() => ClockMovedInPollAnalyzer.BodyMovesFakeClock(method, compilation.GetSemanticModel(tree), root, TimeSymbols.Create(compilation), canceled.Token))
+        await Assert.That(() => ClockMovedInPollAnalyzer.BodyMovesFakeClock(method, compilation.GetSemanticModel(tree), root, TimeSymbols.Create(compilation), polledBy: null, NewMoves(), canceled.Token))
             .ThrowsExactly<OperationCanceledException>();
     }
 
@@ -553,7 +690,11 @@ internal sealed class ClockMovedInPollAnalyzerTests
         var tree = compilation.SyntaxTrees[0];
         var symbols = TimeSymbols.Create(compilation);
 
-        await Assert.That(ClockMovedInPollAnalyzer.BodyMovesFakeClock(method, model: null, await tree.GetRootAsync(cancellationToken), symbols, cancellationToken)).IsFalse();
-        await Assert.That(ClockMovedInPollAnalyzer.BodyMovesFakeClock(method, compilation.GetSemanticModel(tree), await tree.GetRootAsync(cancellationToken), symbols, cancellationToken)).IsTrue();
+        await Assert.That(ClockMovedInPollAnalyzer.BodyMovesFakeClock(method, model: null, await tree.GetRootAsync(cancellationToken), symbols, polledBy: null, NewMoves(), cancellationToken)).IsFalse();
+        await Assert.That(ClockMovedInPollAnalyzer.BodyMovesFakeClock(method, compilation.GetSemanticModel(tree), await tree.GetRootAsync(cancellationToken), symbols, polledBy: null, NewMoves(), cancellationToken)).IsTrue();
     }
+
+    /// <summary>Creates the verdicts of one poll's walk, empty.</summary>
+    /// <returns>The verdicts, by original definition.</returns>
+    private static Dictionary<IMethodSymbol, bool> NewMoves() => new(SymbolEqualityComparer.Default);
 }

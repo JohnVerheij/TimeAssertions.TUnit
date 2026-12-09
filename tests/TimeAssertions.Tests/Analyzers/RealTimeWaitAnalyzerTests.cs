@@ -153,8 +153,8 @@ internal sealed class RealTimeWaitAnalyzerTests
     /// <summary>A <c>Task.Delay</c> given to <c>Task.WhenAny</c> with another task that is not itself a <c>Task.Delay</c>,
     /// as an argument or in an array or a collection expression, is a bound on the other task, not a wait: it is left
     /// alone, with or without a provider, in a member that moves a fake clock and in one that does not. A delay given
-    /// alone or only with other delays, in a <c>List</c>, to <c>Task.WhenAll</c> or to a constructor, or held in a variable
-    /// first, is still a wait.</summary>
+    /// alone or only with other delays or a spread (whose tasks are not known), in a <c>List</c>, to <c>Task.WhenAll</c> or
+    /// to a constructor, or held in a variable first, is still a wait.</summary>
     [Test]
     public Task DelayAsBoundOfWhenAny_IsLeftAlone(CancellationToken cancellationToken)
         => AnalyzerHarness.VerifyAsync(new RealTimeWaitAnalyzer(), [AnalyzerHarness.Usings + """
@@ -171,6 +171,8 @@ internal sealed class RealTimeWaitAnalyzerTests
                     await Task.WhenAny(new[] { work, Task.Delay(TimeSpan.FromSeconds(10), ct) });
                     await Task.WhenAny([work, Task.Delay(TimeSpan.FromSeconds(10), ct)]);
                     await Task.WhenAny(work, (Task)Task.Delay(TimeSpan.FromSeconds(10), ct));
+                    await Task.WhenAny((Task[])[work, Task.Delay(50)]);
+                    await Task.WhenAny((Task[])[.. Array.Empty<Task>(), {|TIMEA002:Task.Delay(50)|}]);
                     await Task.WhenAny({|TIMEA002:Task.Delay(50, ct)|}, {|TIMEA002:Task.Delay(100, ct)|});
                     await Task.WhenAny({|TIMEA002:Task.Delay(50, ct)|}, Task.Delay(TimeSpan.FromSeconds(10), time, ct));
                     await Task.WhenAll(work, {|TIMEA002:Task.Delay(TimeSpan.FromSeconds(10), ct)|});
@@ -183,6 +185,8 @@ internal sealed class RealTimeWaitAnalyzerTests
                     await Task.WhenAny(work, Task.Delay(10_000, ct));
                     await Task.WhenAny(Task.Run(() => { }, ct), Task.Delay(10_000, ct));
                     await Task.WhenAny([work.ContinueWith(static _ => { }, TaskScheduler.Default), Task.Delay(10_000, ct)]);
+                    await Task.WhenAny((Task[])[work, Task.Delay(50)]);
+                    await Task.WhenAny((Task[])[.. Array.Empty<Task>(), {|TIMEA001:Task.Delay(50)|}]);
                     await Task.WhenAny({|TIMEA001:Task.Delay(50, ct)|}, {|TIMEA001:Task.Delay(100, ct)|});
                     await Task.WhenAny({|TIMEA001:Task.Delay(50, ct)|}, (Task){|TIMEA001:Task.Delay(100, ct)|});
                     await Task.WhenAny(new[] { {|TIMEA001:Task.Delay(50, ct)|}, {|TIMEA001:Task.Delay(100, ct)|} });

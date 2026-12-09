@@ -139,10 +139,10 @@ internal sealed class DeepExpressionTests
         _ => (new SystemTimeProviderAnalyzer(), "TimeProvider.System", ["TIMEA006"], "TIMEA006"),
     };
 
-    /// <summary>The diagnostics a context reports: one, except that a Stopwatch read is followed only through operators and
-    /// conversions, not into a conditional, an interpolated string, a lambda or a call.</summary>
+    /// <summary>The diagnostics a context reports: one, except that a Stopwatch read is followed only through operators,
+    /// conversions and the results of a conditional, not into an interpolated string, a lambda or a call.</summary>
     private static string[] Expected(Rule rule, Shape shape, string expected)
-        => rule is Rule.StopwatchDurationAsserted && shape is not (Shape.BinaryChain or Shape.Parentheses) ? [] : [expected];
+        => rule is Rule.StopwatchDurationAsserted && shape is not (Shape.BinaryChain or Shape.Parentheses or Shape.Conditionals) ? [] : [expected];
 
     /// <summary>Builds the member around the deep expression for a rule context.</summary>
     private static string Source(Rule rule, string expression)

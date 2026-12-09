@@ -17,11 +17,13 @@ namespace TimeAssertions.Analyzers;
 /// <see langword="out"/> argument), also through <c>?:</c>, <c>??</c>, a delegate <c>+</c> and a local delegate the poll
 /// calls, and a local function where it is called. A local delegate holds, where it is read, the value of its last
 /// <c>=</c> before the read and of each <c>+=</c> and <c>??=</c> after it, less what a <c>-=</c> of a local or a method
-/// group removes; the order is the order of the text. A delegate that is only stored does not count; one given to a call
+/// group removes; the order is the order of the text, and an assignment in a lambda or local function that does not also
+/// hold the read is left out. A delegate that is only stored does not count; one given to a call
 /// counts even when the callee only stores it; a lambda converted to an expression tree does not count. A call to a
 /// method declared in the same file that moves a fake clock when it runs, directly or through other methods of the file,
 /// is reported at that call, and a lambda or method group that a local declared outside the poll holds is reported at
-/// the local in the poll. A poll inside a poll is reported once, by the inner poll.
+/// the local in the poll. A poll inside a poll is reported once, by the inner poll, also one inside a same-file method:
+/// that method is reported only for a move outside its own poll. Each method is walked once per poll.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ClockMovedInPollAnalyzer : DiagnosticAnalyzer
@@ -49,13 +51,18 @@ public sealed class ClockMovedInPollAnalyzer : DiagnosticAnalyzer
     /// <summary>
     /// Whether <paramref name="method"/> is declared in the file of <paramref name="root"/> and moves a fake clock when it
     /// runs: a call in its body, or in a delegate its body calls or gives to a call, moves one, directly or through other
-    /// methods declared in the same file. Only the same file is read, through its own semantic model, and the methods are followed
-    /// with an explicit stack, each once.
+    /// methods declared in the same file. A move inside a poll of such a body is left to that poll. Only the same file is
+    /// read, through its own semantic model, and the methods are followed with an explicit stack, each once (see
+    /// <see cref="HelperSearch"/>). The verdicts go into <paramref name="moves"/>, so a later call of one of the methods
+    /// walked is answered from there.
     /// </summary>
     /// <param name="method">The called method.</param>
     /// <param name="model">The semantic model of the file, or <see langword="null"/> when there is none.</param>
     /// <param name="root">The root of the poll's syntax tree.</param>
     /// <param name="symbols">The symbols of the compilation.</param>
+    /// <param name="polledBy">Gets the delegates that an invocation polls when it is a poll itself, or
+    /// <see langword="null"/> to enter the delegates of every call.</param>
+    /// <param name="moves">The verdicts of the methods walked so far for the poll, by original definition.</param>
     /// <param name="cancellationToken">The analysis's token.</param>
     /// <returns>Whether it moves a fake clock.</returns>
     internal static bool BodyMovesFakeClock(
@@ -63,6 +70,8 @@ public sealed class ClockMovedInPollAnalyzer : DiagnosticAnalyzer
         SemanticModel? model,
         SyntaxNode root,
         TimeSymbols symbols,
+        Func<IInvocationOperation, IEnumerable<IOperation>>? polledBy,
+        Dictionary<IMethodSymbol, bool> moves,
         CancellationToken cancellationToken)
     {
         if (model is null)
@@ -70,45 +79,11 @@ public sealed class ClockMovedInPollAnalyzer : DiagnosticAnalyzer
             return false;
         }
 
-        var seen = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default) { method.OriginalDefinition };
-        var pending = new Stack<IMethodSymbol>();
-        pending.Push(method.OriginalDefinition);
-        while (pending.Count > 0)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            foreach (var (_, called) in Bodies(pending.Pop(), model, root, cancellationToken).SelectMany(body => Calls(body, polledBy: null, cancellationToken)))
-            {
-                if (symbols.MovesFakeClock(called))
-                {
-                    return true;
-                }
-
-                if (seen.Add(called.OriginalDefinition))
-                {
-                    pending.Push(called.OriginalDefinition);
-                }
-            }
-        }
-
-        return false;
+        var start = method.OriginalDefinition;
+        return moves.TryGetValue(start, out var known)
+            ? known
+            : new HelperSearch(model, root, symbols, polledBy, moves, cancellationToken).Moves(start);
     }
-
-    /// <summary>Gets the operations of the declarations of <paramref name="method"/> in the file of
-    /// <paramref name="root"/>: none for a method declared elsewhere or in metadata. A call of a partial method binds to
-    /// its declaration, so the implementation's body is read.</summary>
-    /// <param name="method">The method.</param>
-    /// <param name="model">The semantic model of the file.</param>
-    /// <param name="root">The root of the file's syntax tree.</param>
-    /// <param name="cancellationToken">The analysis's token.</param>
-    /// <returns>The operations of its declarations.</returns>
-    private static IEnumerable<IOperation> Bodies(IMethodSymbol method, SemanticModel model, SyntaxNode root, CancellationToken cancellationToken)
-        => (method.PartialImplementationPart ?? method).DeclaringSyntaxReferences
-            .Where(reference => reference.SyntaxTree == root.SyntaxTree)
-
-            // The innermost node of the span: a local function of top-level statements shares its span with the global
-            // statement around it, which has no operation of its own.
-            .Select(reference => model.GetOperation(root.FindNode(reference.Span, getInnermostNodeForTie: true), cancellationToken))
-            .OfType<IOperation>();
 
     /// <summary>Gets the calls that run when <paramref name="code"/> runs, with the method each one runs, and the
     /// method groups that run with it: see <see cref="RunSites"/>.</summary>
@@ -122,6 +97,101 @@ public sealed class ClockMovedInPollAnalyzer : DiagnosticAnalyzer
         Func<IInvocationOperation, IEnumerable<IOperation>>? polledBy,
         CancellationToken cancellationToken)
         => new RunSites(code, polledBy, cancellationToken).Walk();
+
+    /// <summary>
+    /// Searches the same-file methods a method calls, with an explicit stack, for one that moves a fake clock, and keeps the
+    /// verdicts: every method on the way from the start to a move moves, and when no move is found, none of the methods
+    /// walked moves. A method known either way is not walked again.
+    /// </summary>
+    /// <param name="model">The semantic model of the file.</param>
+    /// <param name="root">The root of the poll's syntax tree.</param>
+    /// <param name="symbols">The symbols of the compilation.</param>
+    /// <param name="polledBy">Gets the delegates that an invocation polls when it is a poll itself, or
+    /// <see langword="null"/>.</param>
+    /// <param name="moves">The verdicts of the methods walked so far for the poll, by original definition.</param>
+    /// <param name="cancellationToken">The analysis's token.</param>
+    private sealed class HelperSearch(
+        SemanticModel model,
+        SyntaxNode root,
+        TimeSymbols symbols,
+        Func<IInvocationOperation, IEnumerable<IOperation>>? polledBy,
+        Dictionary<IMethodSymbol, bool> moves,
+        CancellationToken cancellationToken)
+    {
+        /// <summary>The method each walked method was reached from, <see langword="null"/> for the start.</summary>
+        private readonly Dictionary<IMethodSymbol, IMethodSymbol?> _callers = new(SymbolEqualityComparer.Default);
+
+        /// <summary>The methods still to walk.</summary>
+        private readonly Stack<IMethodSymbol> _pending = new();
+
+        /// <summary>Whether <paramref name="start"/>, a method not known yet, moves a fake clock.</summary>
+        /// <param name="start">The original definition of the method.</param>
+        /// <returns>Whether it moves a fake clock.</returns>
+        public bool Moves(IMethodSymbol start)
+        {
+            _callers.Add(start, value: null);
+            _pending.Push(start);
+            while (_pending.Count > 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var current = _pending.Pop();
+                if (CallsAMove(current))
+                {
+                    for (IMethodSymbol? moving = current; moving is not null; moving = _callers[moving])
+                    {
+                        moves[moving] = true;
+                    }
+
+                    return true;
+                }
+            }
+
+            foreach (var walked in _callers.Keys)
+            {
+                moves[walked] = false;
+            }
+
+            return false;
+        }
+
+        /// <summary>Reads the body of <paramref name="current"/>: whether a call there moves a fake clock, or calls a
+        /// method known to move one. The methods it calls that are neither known nor walked yet are pushed.</summary>
+        /// <param name="current">The method.</param>
+        /// <returns>Whether its body calls a move.</returns>
+        private bool CallsAMove(IMethodSymbol current)
+        {
+            foreach (var (_, called) in Bodies(current).SelectMany(body => Calls(body, polledBy, cancellationToken)))
+            {
+                var next = called.OriginalDefinition;
+                if (symbols.MovesFakeClock(called) || (moves.TryGetValue(next, out var nextMoves) && nextMoves))
+                {
+                    return true;
+                }
+
+                if (!moves.ContainsKey(next) && !_callers.ContainsKey(next))
+                {
+                    _callers.Add(next, current);
+                    _pending.Push(next);
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>Gets the operations of the declarations of <paramref name="method"/> in the file of the poll: none for
+        /// a method declared elsewhere or in metadata. A call of a partial method binds to its declaration, so the
+        /// implementation's body is read.</summary>
+        /// <param name="method">The method.</param>
+        /// <returns>The operations of its declarations.</returns>
+        private IEnumerable<IOperation> Bodies(IMethodSymbol method)
+            => (method.PartialImplementationPart ?? method).DeclaringSyntaxReferences
+                .Where(reference => reference.SyntaxTree == root.SyntaxTree)
+
+                // The innermost node of the span: a local function of top-level statements shares its span with the
+                // global statement around it, which has no operation of its own.
+                .Select(reference => model.GetOperation(root.FindNode(reference.Span, getInnermostNodeForTie: true), cancellationToken))
+                .OfType<IOperation>();
+    }
 
     /// <summary>How an assignment changes the delegates a local holds.</summary>
     private enum Change
@@ -142,8 +212,13 @@ public sealed class ClockMovedInPollAnalyzer : DiagnosticAnalyzer
     /// <param name="value">The assigned value.</param>
     /// <param name="named">The local or method group that a <c>+=</c> adds or a <c>-=</c> removes, or
     /// <see langword="null"/> for a lambda, which cannot be removed by value, and for the other assignments.</param>
-    private sealed class LocalAssignment(int end, Change change, IOperation value, ISymbol? named)
+    /// <param name="function">The innermost lambda or local function the assignment is made in, or
+    /// <see langword="null"/> for one in the member's own body.</param>
+    private sealed class LocalAssignment(int end, Change change, IOperation value, ISymbol? named, IOperation? function)
     {
+        /// <summary>Gets the innermost lambda or local function the assignment is made in, or <see langword="null"/>.</summary>
+        public IOperation? Function { get; } = function;
+
         /// <summary>Gets the end of the assignment in the source.</summary>
         public int End { get; } = end;
 
@@ -301,11 +376,27 @@ public sealed class ClockMovedInPollAnalyzer : DiagnosticAnalyzer
         private static LocalAssignment? AssignmentOf(IOperation operation, ILocalSymbol local) => operation switch
         {
             IVariableDeclaratorOperation declarator when TimeSymbols.Is(declarator.Symbol, local) && declarator.Initializer is { } initializer
-                => new(declarator.Syntax.Span.End, Change.Set, initializer.Value, named: null),
+                => new(declarator.Syntax.Span.End, Change.Set, initializer.Value, named: null, FunctionOf(declarator)),
             IAssignmentOperation assignment when Targets(assignment, local)
-                => new(assignment.Syntax.Span.End, ChangeOf(assignment), assignment.Value, NamedBy(assignment)),
+                => new(assignment.Syntax.Span.End, ChangeOf(assignment), assignment.Value, NamedBy(assignment), FunctionOf(assignment)),
             _ => null,
         };
+
+        /// <summary>Gets the innermost lambda or local function that an operation is in.</summary>
+        /// <param name="operation">The operation.</param>
+        /// <returns>The function, or <see langword="null"/> for an operation of the member's own body.</returns>
+        private static IOperation? FunctionOf(IOperation operation)
+            => AncestorsAndSelf(operation).Skip(1).FirstOrDefault(static ancestor => ancestor is IAnonymousFunctionOperation or ILocalFunctionOperation);
+
+        /// <summary>Whether an assignment counts at a read: one in the member's own body does, and one in a lambda or a
+        /// local function only when that function also holds the read. A function that only assigns, such as a lambda that
+        /// is never called, does not change what the read sees.</summary>
+        /// <param name="assignment">The assignment.</param>
+        /// <param name="read">The read of the local.</param>
+        /// <returns>Whether the assignment counts.</returns>
+        private static bool Reaches(LocalAssignment assignment, IOperation read)
+            => assignment.End <= read.Syntax.SpanStart
+                && (assignment.Function is null || assignment.Function.Syntax.Span.Contains(read.Syntax.Span));
 
         /// <summary>Whether an assignment's target is <paramref name="local"/>: a simple, compound or <c>??=</c>
         /// assignment of it, not a deconstruction, whose target is a tuple.</summary>
@@ -423,13 +514,14 @@ public sealed class ClockMovedInPollAnalyzer : DiagnosticAnalyzer
         /// Gets the values a local delegate holds where it is read, in source order: the value of the last <c>=</c> (or the
         /// initializer) that ends before the read, and of each <c>+=</c> and <c>??=</c> after it. A <c>-=</c> of a local or
         /// a method group removes the last <c>+=</c> of the same one; a lambda cannot be removed by value. In a branch or a
-        /// loop, the assignment that comes last in the text counts, whichever runs.
+        /// loop, the assignment that comes last in the text counts, whichever runs. An assignment inside another lambda or
+        /// local function than the ones that hold the read is left out (see <see cref="Reaches"/>).
         /// </summary>
         /// <param name="read">The read of the local.</param>
         /// <returns>The values it holds there.</returns>
         private List<IOperation> HeldValues(ILocalReferenceOperation read)
         {
-            var before = AssignmentsOf(read.Local).Where(assignment => assignment.End <= read.Syntax.SpanStart).ToList();
+            var before = AssignmentsOf(read.Local).Where(assignment => Reaches(assignment, read)).ToList();
             var held = new List<LocalAssignment>();
             foreach (var assignment in before.Skip(before.FindLastIndex(static assignment => assignment.Change is Change.Set)))
             {
@@ -497,9 +589,10 @@ public sealed class ClockMovedInPollAnalyzer : DiagnosticAnalyzer
             }
 
             var root = operation.Syntax.AncestorsAndSelf().Last();
+            var moves = new Dictionary<IMethodSymbol, bool>(SymbolEqualityComparer.Default);
             foreach (var polled in PolledDelegates(operation))
             {
-                foreach (var (location, mover) in ClockMoves(polled, operation.SemanticModel, root, argument.CancellationToken))
+                foreach (var (location, mover) in ClockMoves(polled, operation.SemanticModel, root, moves, argument.CancellationToken))
                 {
                     argument.ReportDiagnostic(Diagnostic.Create(
                         TimeDiagnostics.ClockMovedInPoll,
@@ -573,15 +666,18 @@ public sealed class ClockMovedInPollAnalyzer : DiagnosticAnalyzer
         /// <param name="polled">The polled delegate, an argument of the poll.</param>
         /// <param name="model">The semantic model of the poll's file.</param>
         /// <param name="root">The root of the poll's syntax tree.</param>
+        /// <param name="moves">The verdicts of the same-file methods walked for the poll, so each is walked once.</param>
         /// <param name="cancellationToken">The analysis's token.</param>
         /// <returns>Each call's location and the method it calls.</returns>
         private IEnumerable<(Location Location, IMethodSymbol Mover)> ClockMoves(
             IOperation polled,
             SemanticModel? model,
             SyntaxNode root,
+            Dictionary<IMethodSymbol, bool> moves,
             CancellationToken cancellationToken)
             => Calls(polled, InnerPolled, cancellationToken)
-                .Where(call => symbols.MovesFakeClock(call.Method) || BodyMovesFakeClock(call.Method, model, root, symbols, cancellationToken))
+                .Where(call => symbols.MovesFakeClock(call.Method)
+                    || BodyMovesFakeClock(call.Method, model, root, symbols, InnerPolled, moves, cancellationToken))
                 .GroupBy(static call => call.At)
                 .Select(static group => (group.Key.Syntax.GetLocation(), group.First().Method));
     }

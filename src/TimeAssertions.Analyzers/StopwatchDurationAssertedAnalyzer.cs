@@ -14,12 +14,12 @@ namespace TimeAssertions.Analyzers;
 /// Reports <c>TIMEA005</c> (info) when the value given to TUnit's <c>Assert.That</c> is a duration measured with a
 /// <c>Stopwatch</c> (<c>Elapsed</c>, <c>ElapsedMilliseconds</c>, <c>ElapsedTicks</c>, <c>Stopwatch.GetElapsedTime</c>) or
 /// with <c>TimeProvider.System.GetElapsedTime</c>: the read itself, through conversions, members of the
-/// <c>TimeSpan</c> and operators, returned by a lambda, passed on by an assignment, or held by a local whose last
-/// assignment before the read is such a value. A read that is only an argument of another call or constructor, or part of
+/// <c>TimeSpan</c> and operators, either result of <c>?:</c>, returned by a lambda, passed on by an assignment, or held by
+/// a local whose last assignment before the read is such a value. A read that is only an argument of another call or constructor, or part of
 /// an interpolated string, does not make the value a measured duration. A local given to an <see langword="out"/> or
 /// <see langword="ref"/> parameter, also as the receiver of a <c>ref this</c> extension method, holds the callee's value
 /// afterwards (an <see langword="in"/> or <c>ref readonly</c> parameter leaves it as it is), and one assigned by a
-/// deconstruction the matching element of a tuple literal, or a value that is not followed.
+/// deconstruction the matching element of a tuple literal, or a value that is not followed, written left to right.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
@@ -149,7 +149,8 @@ public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
         }
 
         /// <summary>Records the locals a deconstruction assigns, such as <c>(took, count) = (sw.Elapsed, 1)</c>, each with
-        /// the matching element of a tuple literal, or with a value that is not followed.</summary>
+        /// the matching element of a tuple literal, or with a value that is not followed, left to right: a local written
+        /// twice holds the later value.</summary>
         /// <param name="operation">The deconstruction.</param>
         /// <param name="argument">Not used.</param>
         /// <returns><see langword="null"/>.</returns>
@@ -167,12 +168,7 @@ public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
                         pending.Push((declaration.Expression, value));
                         break;
                     case ITupleOperation targets:
-                        var values = TimeSymbols.SkipConversions(value) is ITupleOperation tuple ? tuple.Elements : default;
-                        for (var index = 0; index < targets.Elements.Length; index++)
-                        {
-                            pending.Push((targets.Elements[index], values.IsDefault || index >= values.Length ? operation : values[index]));
-                        }
-
+                        PushElements(targets, value, operation, pending);
                         break;
                     case ILocalReferenceOperation local:
                         _assignments.Enqueue(new Assignment(local.Local, end, value));
@@ -181,6 +177,28 @@ public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
             }
 
             return null;
+        }
+
+        /// <summary>Pushes each element of a tuple of targets with the matching element of a tuple literal, or with the
+        /// deconstruction itself, a value that is not followed, when there is no such element.</summary>
+        /// <param name="targets">The tuple of targets.</param>
+        /// <param name="value">The value deconstructed into it.</param>
+        /// <param name="deconstruction">The deconstruction.</param>
+        /// <param name="pending">The targets still to record, with their values.</param>
+        private static void PushElements(
+            ITupleOperation targets,
+            IOperation value,
+            IDeconstructionAssignmentOperation deconstruction,
+            Stack<(IOperation Target, IOperation Value)> pending)
+        {
+            var values = TimeSymbols.SkipConversions(value) is ITupleOperation tuple ? tuple.Elements : default;
+
+            // Pushed last to first, so the writes are recorded left to right: in (x, x) = (a, b) the local holds b. All
+            // share the end of the deconstruction, so (a, b) = (b, a) still reads both old values.
+            for (var index = targets.Elements.Length - 1; index >= 0; index--)
+            {
+                pending.Push((targets.Elements[index], values.IsDefault || index >= values.Length ? deconstruction : values[index]));
+            }
         }
 
         /// <summary>Records a call of TUnit's <c>Assert.That</c>.</summary>
@@ -335,8 +353,8 @@ public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
         /// <summary>
         /// Decides one step of the walk: whether <paramref name="operation"/> is itself a measured duration, and otherwise
         /// pushes the operations its value derives from: the operands of a conversion or an operator, the instance of a
-        /// <c>TimeSpan</c> member, the value an assignment passes on (<c>a = b = stopwatch.Elapsed</c>), the values a lambda
-        /// returns.
+        /// <c>TimeSpan</c> member, the value an assignment passes on (<c>a = b = stopwatch.Elapsed</c>), both results of
+        /// <c>?:</c> (not its condition), the values a lambda returns.
         /// </summary>
         /// <param name="operation">The operation.</param>
         /// <param name="pending">The operations still to walk.</param>
@@ -361,6 +379,9 @@ public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
                     return ReadsMeasured(local);
                 case ISimpleAssignmentOperation assignment:
                     pending.Push(assignment.Value);
+                    return false;
+                case IConditionalOperation conditional:
+                    PushAll([conditional.WhenTrue, conditional.WhenFalse], pending);
                     return false;
                 case IDelegateCreationOperation { Target: IAnonymousFunctionOperation function }:
                     PushAll(OwnReturns(function.Body).Select(static returned => returned.ReturnedValue), pending);

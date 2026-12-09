@@ -47,6 +47,8 @@ internal sealed class SystemTimeProviderAnalyzerTests
                 await Task.Delay(Timeout.InfiniteTimeSpan, {|TIMEA006:TimeProvider.System|}, ct);
                 await Task.WhenAny(Task.CompletedTask, Task.Delay(TimeSpan.FromSeconds(10), TimeProvider.System, ct));
                 await Task.WhenAny(Task.Delay(TimeSpan.FromSeconds(1), {|TIMEA006:TimeProvider.System|}, ct), Task.Delay(TimeSpan.FromSeconds(2), ct));
+                await Task.WhenAny((Task[])[Task.CompletedTask, Task.Delay(TimeSpan.FromSeconds(1), TimeProvider.System, ct)]);
+                await Task.WhenAny((Task[])[.. Array.Empty<Task>(), Task.Delay(TimeSpan.FromSeconds(1), {|TIMEA006:TimeProvider.System|}, ct)]);
                 await Assert.That(_clock).IsSameReferenceAs(TimeProvider.System);
                 await Assert.That(TimeProvider.System).IsNotNull();
                 _ = nameof(TimeProvider.System);
@@ -99,7 +101,8 @@ internal sealed class SystemTimeProviderAnalyzerTests
 
     /// <summary>Enabled, as a unit test project's <c>.editorconfig</c> does, the rule reports every use of the system clock,
     /// a <c>Task.Delay</c> on it included, except the bounds of the test's own waits (<c>WaitAsync</c>, a
-    /// <c>CancellationTokenSource</c>, a delay given to <c>Task.WhenAny</c> with a task that is not a delay), the provider
+    /// <c>CancellationTokenSource</c>, a delay given to <c>Task.WhenAny</c> with a task that is not a delay, not only with a
+    /// spread), the provider
     /// of a delay that TIMEA002 reports in a member that moves a fake clock, an assertion's value or expected value, and a
     /// <see langword="nameof"/>.</summary>
     [Test]
