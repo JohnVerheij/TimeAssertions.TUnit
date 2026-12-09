@@ -655,7 +655,7 @@ What to write instead:
 
 Left alone: `Task.Delay` with any `TimeProvider`, `TimeProvider.System` included (an explicit choice where a test talks to a real system), and the bounds `WaitAsync(timeout, ...)`, `new CancellationTokenSource(timeout)` and `CancelAfter`. A `Task.Delay` given to `Task.WhenAny` together with at least one other task that is not itself a `Task.Delay` is a bound too: the code waits for the other task, at most that long. It counts as an argument (`Task.WhenAny(work, Task.Delay(timeout))`) or as an element of an array (`new[] { work, Task.Delay(timeout) }`) or a collection expression (`[work, Task.Delay(timeout)]`) given to it. Reported are a delay given to `Task.WhenAny` alone (`Task.WhenAny(Task.Delay(5000))`) or only with other delays (`Task.WhenAny(Task.Delay(50), Task.Delay(100))`), both plain waits, one given only with a spread (`[.. tasks, Task.Delay(50)]`), whose tasks are not known, and one in a `List<Task>` or another collection, or held in a variable first. `work.WaitAsync(timeout, cancellationToken)` says the same as the bound more clearly, and throws a `TimeoutException` instead of returning the delay. A source that has to take real time, such as the slow operation of a `WithinTimeBudget` test, is what the rule leaves at information for. A real-time wait in a method that also moves a fake clock is `TIMEA002` instead.
 
-Not followed: `Thread.Sleep` and `Task.Delay` used as a method group, such as `delays.Select(Task.Delay)`.
+Not followed: `Thread.Sleep` and `Task.Delay` used as a method group, such as `delays.Select(Task.Delay)`, and what a local given to `Task.WhenAny` holds: a task held in a local counts as other work, so a `Task.Delay` given with it is a bound, also when that local holds a `Task.Delay` itself.
 
 The rule has no code fix that passes the `TimeProvider` in scope. Meziantou.Analyzer's MA0166 offers that fix, and in a test method the provider in scope is usually the test's own fake clock: a test that waits on the clock it advances itself waits forever.
 
@@ -708,11 +708,11 @@ await Assert.That(() => { fakeTime.Advance(TimeSpan.FromSeconds(1)); return serv
 
 Move the clock once, before the poll, or let a helper advance on the code's own timers: `AdvanceOnEachTimerUntilAsync(task, step, ct)`, or `AdvanceUntilAsync(step, until, maxAdvance, ct)` for a periodic timer.
 
-Left alone: a clock read in a poll (`() => time.TimerFireCount`), an advance before or after it, and a local function, lambda or method group that the poll or a method it calls only declares or stores in a variable. Not followed: a method of another file, the body of a property getter or of a constructor of the same file, a delegate held in a field, a property or a parameter, and an `Assert.That` source built outside the poll's own expression.
+Left alone: a clock read in a poll (`() => time.TimerFireCount`), an advance before or after it, and a local function, lambda or method group that the poll or a method it calls only declares or stores in a variable. Not followed: a method of another file, the body of a property getter or of a constructor of the same file, a delegate held in a field, a property or a parameter, an `Assert.That` source built outside the poll's own expression, and the value of a local that a `-=` names: the match is by the local or the method, not by value, so a local reassigned between its `+=` and its `-=` is not tracked.
 
 ### TIMEA005
 
-**Stopwatch duration asserted** (Info). Reports the value of TUnit's `Assert.That(...)` when it is a duration measured with `Stopwatch.Elapsed`, `ElapsedMilliseconds` or `ElapsedTicks`, `Stopwatch.GetElapsedTime(...)` or `TimeProvider.System.GetElapsedTime(...)`: the read itself, through a conversion, a member of the `TimeSpan` (`stopwatch.Elapsed.TotalMilliseconds`) or an operator (`stopwatch.Elapsed < budget`), either result of `?:` (`fast ? first.Elapsed : second.Elapsed`; a duration in the condition only does not count), passed on by an assignment (`total = last = stopwatch.Elapsed`), returned by the asserted lambda itself (not by a lambda inside it), or held by a local of the same method whose last value before the read is one, also one added with a compound assignment (`total += stopwatch.Elapsed`), taken from a tuple literal by a deconstruction (`var (took, count) = (stopwatch.Elapsed, 3)`, written left to right, so `(took, took) = (stopwatch.Elapsed, TimeSpan.Zero)` leaves zero), or assigned inside the asserted lambda. The last value is the one written last before the read: in a branch or a loop, that assignment counts, whichever one runs.
+**Stopwatch duration asserted** (Info). Reports the value of TUnit's `Assert.That(...)` when it is a duration measured with `Stopwatch.Elapsed`, `ElapsedMilliseconds` or `ElapsedTicks`, `Stopwatch.GetElapsedTime(...)` or `TimeProvider.System.GetElapsedTime(...)`: the read itself, through a conversion, a member of the `TimeSpan` (`stopwatch.Elapsed.TotalMilliseconds`) or an operator (`stopwatch.Elapsed < budget`), either result of `?:` (`fast ? first.Elapsed : second.Elapsed`; a duration in the condition only does not count) or operand of `??` (`measured ?? TimeSpan.Zero`), passed on by an assignment (`total = last = stopwatch.Elapsed`), returned by the asserted lambda itself (not by a lambda inside it), or held by a local of the same method whose last value before the read is one, also one added with a compound assignment (`total += stopwatch.Elapsed`), taken from a tuple literal by a deconstruction (`var (took, count) = (stopwatch.Elapsed, 3)`, written left to right, so `(took, took) = (stopwatch.Elapsed, TimeSpan.Zero)` leaves zero), or assigned inside the asserted lambda. The last value is the one written last before the read: in a branch or a loop, that assignment counts, whichever one runs. An assignment inside a lambda or a local function counts only when that function also holds the read, as for `TIMEA004`: one in a lambda that is never called does not replace the measured value.
 
 ```csharp no-compile
 // Reported.
@@ -721,10 +721,12 @@ var result = await asyncOp;
 await Assert.That(stopwatch.ElapsedMilliseconds).IsLessThan(500);
 ```
 
-For an upper bound, put the budget on the assertion of the operation; a failure then says by how much it was overrun:
+For an upper bound, put the budget on the assertion of the operation, and start the operation inside `Assert.That` as a delegate, so the budget times the whole call; a failure then says by how much it was overrun:
 
 ```csharp
-await Assert.That(asyncOp).IsEqualTo(expectedResult).And.WithinTimeBudget(TimeSpan.FromMilliseconds(500));
+await Assert.That(() => service.ProcessAsync(cancellationToken))
+    .ThrowsNothing()
+    .And.WithinTimeBudget(TimeSpan.FromMilliseconds(500));
 ```
 
 For a lower bound ("it waits 5 s before it retries"), assert what the code scheduled on a fake clock, such as `HasTimerScheduled(TimeSpan.FromSeconds(5))`. The rule is information, not a warning, because a budget measures real time too.
@@ -733,16 +735,16 @@ Left alone: a value that only takes a read as an argument of a call or a constru
 
 ### TIMEA006
 
-**`TimeProvider.System` in a unit test** (Info, off by default). A unit test drives the code under test on a fake clock; an integration test that talks to a real system needs the system clock. Whether a project is a unit test project is the project's to say, so the rule stays off until its `.editorconfig` turns it on (see [Configuring the rules](#configuring-the-rules)). It then reports every use of `TimeProvider.System`: injected into the code under test, read (`TimeProvider.System.GetUtcNow()`), as a fallback (`timeProvider ?? TimeProvider.System`), or as the clock of a `Task.Delay`, a real delay in a unit test. For that delay the message advises waiting for the effect instead: passing the fake clock to it would make a test that advances the clock itself wait forever.
+**`TimeProvider.System` in a unit test** (Info, off by default). A unit test drives the code under test on a fake clock; an integration test that talks to a real system needs the system clock. Whether a project is a unit test project is the project's to say, so the rule stays off until its `.editorconfig` turns it on: `[*.cs]` in an `.editorconfig` in the project's own folder, or a path such as `[tests/*.UnitTests/**.cs]` in the root one (see [Configuring the rules](#configuring-the-rules)). It then reports every use of `TimeProvider.System`: injected into the code under test, read (`TimeProvider.System.GetUtcNow()`), as a fallback (`timeProvider ?? TimeProvider.System`), or as the clock of a `Task.Delay`, a real delay in a unit test. For that delay the message advises waiting for the effect instead: passing the fake clock to it would make a test that advances the clock itself wait forever.
 
 Left alone: the bounds of the test's own waits, as [Keeping the test's own timeouts off the observed clock](#keeping-the-tests-own-timeouts-off-the-observed-clock-ma0166) recommends (`WaitAsync(timeout, TimeProvider.System, ct)`, `new CancellationTokenSource(timeout, TimeProvider.System)`, and a `Task.Delay` given to `Task.WhenAny` with another task that is not a `Task.Delay`), the provider of a `Task.Delay` that `TIMEA002` reports (in a method that moves a fake clock), a value or expected value of a TUnit assertion (`IsSameReferenceAs(TimeProvider.System)`), and a `nameof`.
 
 ### Configuring the rules
 
-The severities go in the `.editorconfig` of the test projects, as for any analyzer:
+The severities go in an `.editorconfig`, as for any analyzer. A section path with a folder in it is relative to the folder of the `.editorconfig` file, so the paths below belong in the `.editorconfig` at the repository root:
 
 ```ini
-# Every test project: no real-time waits or wall-clock reads.
+# The root .editorconfig. Every test project: no real-time waits or wall-clock reads.
 [tests/**.cs]
 dotnet_diagnostic.TIMEA001.severity = error
 dotnet_diagnostic.TIMEA002.severity = error
@@ -753,18 +755,33 @@ dotnet_diagnostic.TIMEA003.severity = error
 dotnet_diagnostic.TIMEA006.severity = warning
 ```
 
+In an `.editorconfig` in a test project's own folder, `[*.cs]` covers that project:
+
+```ini
+# tests/Orders.UnitTests/.editorconfig
+[*.cs]
+dotnet_diagnostic.TIMEA001.severity = error
+dotnet_diagnostic.TIMEA002.severity = error
+dotnet_diagnostic.TIMEA003.severity = error
+dotnet_diagnostic.TIMEA006.severity = warning
+```
+
 A single intended case, such as the real-time source of a timing-budget test, takes a `#pragma warning disable` of the rule around it, with a comment that says why.
 
 ### Replacing a banned-symbols list
 
-A test project that bans `Thread.Sleep`, `Task.Delay` without a provider, and the wall-clock properties in a `BannedSymbols.txt` (BannedApiAnalyzers, RS0030) gets the same ban from `TIMEA001`, `TIMEA002` and `TIMEA003` at severity `error`, with the reason and the replacement in the message. Setting only `TIMEA001` to `error` does not ban a real-time wait in a method that also moves a fake clock: `TIMEA002` reports that one instead of `TIMEA001`, as a warning by default, so an error-level ban sets both:
+A `BannedSymbols.txt` (BannedApiAnalyzers, RS0030) that bans `Thread.Sleep`, `Task.Delay` without a provider, and the wall-clock properties reports every call. The rules differ from it:
+
+- a `Task.Delay` given to `Task.WhenAny` with other work is a bound and is left alone, and so are a zero and an infinite delay (`0`, `-1`, `TimeSpan.Zero`, `Timeout.Infinite`, `Timeout.InfiniteTimeSpan`);
+- `TIMEA001` leaves `Task.Delay(delay, TimeProvider.System, ct)` alone as an explicit choice of the system clock, except in a method that moves a fake clock (`TIMEA002`); in a unit test project, `TIMEA006` reports it;
+- `TIMEA003` also reports `DateTime.Today`.
+
+With those differences, `TIMEA001`, `TIMEA002` and `TIMEA003` at severity `error` replace the list, with the reason and the replacement in each message. Setting only `TIMEA001` to `error` does not ban a real-time wait in a method that also moves a fake clock: `TIMEA002` reports that one instead of `TIMEA001`, as a warning by default, so an error-level ban sets both:
 
 ```ini
 dotnet_diagnostic.TIMEA001.severity = error
 dotnet_diagnostic.TIMEA002.severity = error
 ```
-
-Two differences from the banned-symbols list: `TIMEA003` also reports `DateTime.Today`, and `TIMEA001` leaves `Task.Delay(delay, TimeProvider.System, ct)` alone as an explicit choice of the system clock, except in a method that moves a fake clock (`TIMEA002`); in a unit test project, `TIMEA006` reports it.
 
 ---
 

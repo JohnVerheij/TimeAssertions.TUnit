@@ -567,6 +567,29 @@ internal sealed class ClockMovedInPollAnalyzerTests
             }
             """], cancellationToken);
 
+    /// <summary>A local delegate that is never assigned, such as a <see langword="foreach"/> variable or a pattern
+    /// variable, holds no value the rule knows, and is left alone.</summary>
+    [Test]
+    public Task LocalsWithoutAnAssignment_AreLeftAlone(CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyAsync(new ClockMovedInPollAnalyzer(), [AnalyzerHarness.Usings + """
+            public class Polls
+            {
+                [Test]
+                public void Test(Func<bool>[] conditions, object maybe)
+                {
+                    foreach (var condition in conditions)
+                    {
+                        SpinWait.SpinUntil(condition);
+                    }
+
+                    if (maybe is Func<bool> found)
+                    {
+                        SpinWait.SpinUntil(found);
+                    }
+                }
+            }
+            """], cancellationToken);
+
     /// <summary>A chain of 1,000 same-file helpers, each calling the next and the last moving the clock, is walked once
     /// per poll: every call of a helper is reported, and the verdicts found on the way answer the later calls.</summary>
     [Test]

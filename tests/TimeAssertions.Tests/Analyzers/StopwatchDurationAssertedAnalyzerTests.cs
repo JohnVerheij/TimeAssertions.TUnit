@@ -260,6 +260,31 @@ internal sealed class StopwatchDurationAssertedAnalyzerTests
             }
             """], cancellationToken);
 
+    /// <summary>An assignment inside a lambda that does not hold the read is left out, one inside the asserted lambda
+    /// counts for a later read in it; the asserted value is the argument of the first parameter, also with named arguments
+    /// in another order; and either operand of <c>??</c> is followed, while a <c>??</c> without a measured operand is
+    /// left alone.</summary>
+    [Test]
+    public Task FunctionsNamedArgumentsAndCoalesces_AreFollowed(CancellationToken cancellationToken)
+        => AnalyzerHarness.VerifyAsync(new StopwatchDurationAssertedAnalyzer(), [AnalyzerHarness.Usings + """
+            public class Durations
+            {
+                [Test]
+                public async Task Test(TimeSpan? budget)
+                {
+                    var sw = Stopwatch.StartNew();
+                    var elapsed = sw.Elapsed;
+                    Action unused = () => elapsed = TimeSpan.Zero;
+                    await Assert.That({|TIMEA005:elapsed|}).IsGreaterThan(TimeSpan.Zero);
+                    var later = TimeSpan.Zero;
+                    await Assert.That({|TIMEA005:() => { later = sw.Elapsed; return later; }|}).IsGreaterThan(TimeSpan.Zero);
+                    await Assert.That<TimeSpan>(expression: "elapsed", value: {|TIMEA005:sw.Elapsed|}).IsGreaterThan(TimeSpan.Zero);
+                    await Assert.That({|TIMEA005:(TimeSpan?)sw.Elapsed ?? TimeSpan.Zero|}).IsGreaterThan(TimeSpan.Zero);
+                    await Assert.That(budget ?? TimeSpan.Zero).IsGreaterThanOrEqualTo(TimeSpan.Zero);
+                }
+            }
+            """], cancellationToken);
+
     /// <summary>A deconstruction with more targets than tuple values, as while typing, does not crash the analyzer.</summary>
     [Test]
     public async Task DeconstructionWithMoreTargetsThanValues_DoesNotThrow(CancellationToken cancellationToken)

@@ -182,8 +182,9 @@ internal static class AnalyzerHarness
     /// <param name="source">The source, without markup.</param>
     /// <param name="enabled">Rules raised to warning, as a project's <c>.editorconfig</c> does.</param>
     /// <param name="cancellationToken">The test's token.</param>
-    /// <returns>The compiler's error IDs, the analyzer's diagnostic IDs, and the analyzer's exceptions.</returns>
-    internal static async Task<(IReadOnlyList<string> Errors, IReadOnlyList<string> Diagnostics, IReadOnlyList<Exception> Exceptions)> AnalyzeAsync(
+    /// <returns>The compiler's error IDs, each of the analyzer's diagnostics as its ID and the source text it is reported
+    /// at, and the analyzer's exceptions.</returns>
+    internal static async Task<(IReadOnlyList<string> Errors, IReadOnlyList<(string Id, string Text)> Diagnostics, IReadOnlyList<Exception> Exceptions)> AnalyzeAsync(
         DiagnosticAnalyzer analyzer,
         string source,
         string[] enabled,
@@ -205,7 +206,8 @@ internal static class AnalyzerHarness
                 reportSuppressedDiagnostics: false))
             .GetAnalyzerDiagnosticsAsync(cancellationToken);
         string[] errors = [.. compilation.GetDiagnostics(cancellationToken).Where(static d => d.Severity is DiagnosticSeverity.Error).Select(static d => d.Id).Distinct(StringComparer.Ordinal)];
-        return (errors, [.. diagnostics.Select(static d => d.Id)], [.. exceptions]);
+        var text = await compilation.SyntaxTrees[0].GetTextAsync(cancellationToken);
+        return (errors, [.. diagnostics.Select(d => (d.Id, text.ToString(d.Location.SourceSpan)))], [.. exceptions]);
     }
 
     /// <summary>Compiles <paramref name="source"/> against the assemblies of the test, for tests of the analyzers'

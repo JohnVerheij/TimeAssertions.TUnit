@@ -81,7 +81,7 @@ internal sealed class DeepExpressionTests
     }
 
     /// <summary>Each analyzer finishes on each deep shape without throwing, and reports the code at the deepest point
-    /// where the rule follows that shape.</summary>
+    /// where the rule follows that shape: the payload itself, or for TIMEA005 the asserted local that holds it.</summary>
     [Test]
     [MethodDataSource(nameof(Cases))]
     public async Task DeepExpression_IsAnalyzedWithoutOverflow(Rule rule, Shape shape, int size, CancellationToken cancellationToken)
@@ -93,7 +93,7 @@ internal sealed class DeepExpressionTests
 
         await Assert.That(errors).IsEmpty();
         await Assert.That(exceptions).IsEmpty();
-        await Assert.That(diagnostics).IsEquivalentTo(Expected(rule, shape, expected));
+        await Assert.That(diagnostics).IsEquivalentTo(Expected(rule, shape, expected, payload));
     }
 
     /// <summary>A Stopwatch read passed through 20,000 and 40,000 locals, each declared from the previous one, is followed
@@ -139,10 +139,15 @@ internal sealed class DeepExpressionTests
         _ => (new SystemTimeProviderAnalyzer(), "TimeProvider.System", ["TIMEA006"], "TIMEA006"),
     };
 
-    /// <summary>The diagnostics a context reports: one, except that a Stopwatch read is followed only through operators,
+    /// <summary>The diagnostics a context reports, each as its rule and the text it is reported at: one, at the payload, or
+    /// for TIMEA005 at the asserted local <c>v</c>; except that a Stopwatch read is followed only through operators,
     /// conversions and the results of a conditional, not into an interpolated string, a lambda or a call.</summary>
-    private static string[] Expected(Rule rule, Shape shape, string expected)
-        => rule is Rule.StopwatchDurationAsserted && shape is not (Shape.BinaryChain or Shape.Parentheses or Shape.Conditionals) ? [] : [expected];
+    private static (string Id, string Text)[] Expected(Rule rule, Shape shape, string expected, string payload) => rule switch
+    {
+        Rule.StopwatchDurationAsserted when shape is not (Shape.BinaryChain or Shape.Parentheses or Shape.Conditionals) => [],
+        Rule.StopwatchDurationAsserted => [(expected, "v")],
+        _ => [(expected, payload)],
+    };
 
     /// <summary>Builds the member around the deep expression for a rule context.</summary>
     private static string Source(Rule rule, string expression)

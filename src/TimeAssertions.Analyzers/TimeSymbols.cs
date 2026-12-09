@@ -144,6 +144,30 @@ internal sealed class TimeSymbols
         return operation;
     }
 
+    /// <summary>Gets the innermost lambda or local function that <paramref name="operation"/> is in.</summary>
+    /// <param name="operation">The operation.</param>
+    /// <returns>The function, or <see langword="null"/> for an operation of the member's own body.</returns>
+    public static IOperation? EnclosingFunction(IOperation operation)
+    {
+        var current = operation.Parent;
+        while (current is not null and not (IAnonymousFunctionOperation or ILocalFunctionOperation))
+        {
+            current = current.Parent;
+        }
+
+        return current;
+    }
+
+    /// <summary>Whether an assignment made in <paramref name="function"/> is seen by <paramref name="read"/>: one in the
+    /// member's own body is, and one in a lambda or a local function only when that function also holds the read. A
+    /// function that only assigns, such as a lambda that is never called, does not change what the read sees.</summary>
+    /// <param name="function">The innermost function of the assignment (<see cref="EnclosingFunction"/>), or
+    /// <see langword="null"/>.</param>
+    /// <param name="read">The read of the local.</param>
+    /// <returns>Whether the read sees the assignment.</returns>
+    public static bool IsSeenFrom(IOperation? function, IOperation read)
+        => function is null || function.Syntax.Span.Contains(read.Syntax.Span);
+
     /// <summary>Whether an operation is inside a <see langword="nameof"/>, which names a member without using it. Only the
     /// member accesses around it are climbed, so the cost does not grow with the depth of the expression it is in.</summary>
     /// <param name="operation">The operation.</param>

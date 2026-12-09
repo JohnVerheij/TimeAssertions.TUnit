@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -207,6 +208,7 @@ public sealed class ClockMovedInPollAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>An assignment to a local delegate.</summary>
+    /// <param name="local">The local.</param>
     /// <param name="end">The end of the assignment in the source: a read after it sees the change.</param>
     /// <param name="change">How it changes what the local holds.</param>
     /// <param name="value">The assigned value.</param>
@@ -214,8 +216,11 @@ public sealed class ClockMovedInPollAnalyzer : DiagnosticAnalyzer
     /// <see langword="null"/> for a lambda, which cannot be removed by value, and for the other assignments.</param>
     /// <param name="function">The innermost lambda or local function the assignment is made in, or
     /// <see langword="null"/> for one in the member's own body.</param>
-    private sealed class LocalAssignment(int end, Change change, IOperation value, ISymbol? named, IOperation? function)
+    private sealed class LocalAssignment(ILocalSymbol local, int end, Change change, IOperation value, ISymbol? named, IOperation? function)
     {
+        /// <summary>Gets the local.</summary>
+        public ILocalSymbol Local { get; } = local;
+
         /// <summary>Gets the innermost lambda or local function the assignment is made in, or <see langword="null"/>.</summary>
         public IOperation? Function { get; } = function;
 
@@ -266,8 +271,11 @@ public sealed class ClockMovedInPollAnalyzer : DiagnosticAnalyzer
         /// <summary>The values of local delegates already entered, so each is entered once.</summary>
         private readonly HashSet<IOperation> _followed = [];
 
-        /// <summary>The assignments of each local delegate read, in the order they end.</summary>
-        private readonly Dictionary<ILocalSymbol, List<LocalAssignment>> _assignments = new(SymbolEqualityComparer.Default);
+        /// <summary>The assignments to the local delegates of each operation tree, by local and in the order they end,
+        /// built once per tree on its first read of a local delegate and shared by every walk of the tree, the polls and
+        /// the method bodies of one member. Weak keys let the trees go; the table is safe for the concurrent operation
+        /// actions, and an index is only read once built.</summary>
+        private static readonly ConditionalWeakTable<IOperation, Dictionary<ILocalSymbol, List<LocalAssignment>>> AssignmentIndexes = new();
 
         /// <summary>The calls and method groups found.</summary>
         private readonly List<(IOperation At, IMethodSymbol Method)> _calls = [];
@@ -368,43 +376,46 @@ public sealed class ClockMovedInPollAnalyzer : DiagnosticAnalyzer
                 _ => null,
             };
 
-        /// <summary>Gets the assignment that <paramref name="operation"/> makes to <paramref name="local"/>: an
-        /// initializer or <c>=</c> sets it, <c>+=</c> and <c>??=</c> add to it, and <c>-=</c> removes from it.</summary>
+        /// <summary>Gets the assignment that <paramref name="operation"/> makes to a local delegate: an initializer or
+        /// <c>=</c> sets it, <c>+=</c> and <c>??=</c> add to it, and <c>-=</c> removes from it. A deconstruction, whose
+        /// target is a tuple, is not followed.</summary>
         /// <param name="operation">An operation of the code's tree.</param>
-        /// <param name="local">The local delegate.</param>
-        /// <returns>The assignment, or <see langword="null"/> when the operation does not assign the local.</returns>
-        private static LocalAssignment? AssignmentOf(IOperation operation, ILocalSymbol local) => operation switch
+        /// <returns>The assignment, or <see langword="null"/> when the operation does not assign a local delegate.</returns>
+        private static LocalAssignment? AssignmentOf(IOperation operation) => operation switch
         {
-            IVariableDeclaratorOperation declarator when TimeSymbols.Is(declarator.Symbol, local) && declarator.Initializer is { } initializer
-                => new(declarator.Syntax.Span.End, Change.Set, initializer.Value, named: null, FunctionOf(declarator)),
-            IAssignmentOperation assignment when Targets(assignment, local)
-                => new(assignment.Syntax.Span.End, ChangeOf(assignment), assignment.Value, NamedBy(assignment), FunctionOf(assignment)),
+            IVariableDeclaratorOperation { Initializer: { } initializer } declarator when HoldsDelegates(declarator.Symbol)
+                => new(declarator.Symbol, declarator.Syntax.Span.End, Change.Set, initializer.Value, named: null, TimeSymbols.EnclosingFunction(declarator)),
+            IAssignmentOperation { Target: ILocalReferenceOperation target } assignment when HoldsDelegates(target.Local)
+                => new(target.Local, assignment.Syntax.Span.End, ChangeOf(assignment), assignment.Value, NamedBy(assignment), TimeSymbols.EnclosingFunction(assignment)),
             _ => null,
         };
 
-        /// <summary>Gets the innermost lambda or local function that an operation is in.</summary>
-        /// <param name="operation">The operation.</param>
-        /// <returns>The function, or <see langword="null"/> for an operation of the member's own body.</returns>
-        private static IOperation? FunctionOf(IOperation operation)
-            => AncestorsAndSelf(operation).Skip(1).FirstOrDefault(static ancestor => ancestor is IAnonymousFunctionOperation or ILocalFunctionOperation);
+        /// <summary>Whether a local is of a delegate type.</summary>
+        /// <param name="local">The local.</param>
+        /// <returns>Whether it holds delegates.</returns>
+        private static bool HoldsDelegates(ILocalSymbol local) => local.Type.TypeKind is TypeKind.Delegate;
 
-        /// <summary>Whether an assignment counts at a read: one in the member's own body does, and one in a lambda or a
-        /// local function only when that function also holds the read. A function that only assigns, such as a lambda that
-        /// is never called, does not change what the read sees.</summary>
+        /// <summary>Whether an assignment counts at a read: it ends before the read, and is in the member's own body or in
+        /// a lambda or local function that also holds the read (<see cref="TimeSymbols.IsSeenFrom"/>).</summary>
         /// <param name="assignment">The assignment.</param>
         /// <param name="read">The read of the local.</param>
         /// <returns>Whether the assignment counts.</returns>
         private static bool Reaches(LocalAssignment assignment, IOperation read)
-            => assignment.End <= read.Syntax.SpanStart
-                && (assignment.Function is null || assignment.Function.Syntax.Span.Contains(read.Syntax.Span));
+            => assignment.End <= read.Syntax.SpanStart && TimeSymbols.IsSeenFrom(assignment.Function, read);
 
-        /// <summary>Whether an assignment's target is <paramref name="local"/>: a simple, compound or <c>??=</c>
-        /// assignment of it, not a deconstruction, whose target is a tuple.</summary>
-        /// <param name="assignment">The assignment.</param>
-        /// <param name="local">The local.</param>
-        /// <returns>Whether it assigns the local.</returns>
-        private static bool Targets(IAssignmentOperation assignment, ILocalSymbol local)
-            => assignment.Target is ILocalReferenceOperation target && TimeSymbols.Is(target.Local, local);
+        /// <summary>Indexes the assignments to the local delegates of an operation tree, by local and in the order they
+        /// end, in one pass over the tree.</summary>
+        /// <param name="root">The root of the tree.</param>
+        /// <returns>The assignments of each local delegate.</returns>
+        private static Dictionary<ILocalSymbol, List<LocalAssignment>> IndexAssignments(IOperation root)
+            => root.Descendants()
+                .Select(AssignmentOf)
+                .OfType<LocalAssignment>()
+                .GroupBy<LocalAssignment, ILocalSymbol>(static assignment => assignment.Local, SymbolEqualityComparer.Default)
+                .ToDictionary<IGrouping<ILocalSymbol, LocalAssignment>, ILocalSymbol, List<LocalAssignment>>(
+                    static group => group.Key,
+                    static group => [.. group.OrderBy(static assignment => assignment.End)],
+                    SymbolEqualityComparer.Default);
 
         /// <summary>Gets how an assignment of a local delegate changes what it holds.</summary>
         /// <param name="assignment">A simple, compound or <c>??=</c> assignment.</param>
@@ -542,23 +553,13 @@ public sealed class ClockMovedInPollAnalyzer : DiagnosticAnalyzer
             return held.ConvertAll(static assignment => assignment.Value);
         }
 
-        /// <summary>Gets the assignments of <paramref name="local"/> in the code's tree, in the order they end, read once
-        /// per walk.</summary>
+        /// <summary>Gets the assignments of <paramref name="local"/> in the code's tree, in the order they end, from the
+        /// tree's index, built on the first read of a local delegate in the tree.</summary>
         /// <param name="local">The local.</param>
-        /// <returns>Its assignments.</returns>
+        /// <returns>Its assignments, or none for a local that is never assigned, such as a <see langword="foreach"/>
+        /// variable.</returns>
         private List<LocalAssignment> AssignmentsOf(ILocalSymbol local)
-        {
-            if (!_assignments.TryGetValue(local, out var assignments))
-            {
-                assignments = [.. _root.Descendants()
-                    .Select(operation => AssignmentOf(operation, local))
-                    .OfType<LocalAssignment>()
-                    .OrderBy(static assignment => assignment.End)];
-                _assignments.Add(local, assignments);
-            }
-
-            return assignments;
-        }
+            => AssignmentIndexes.GetValue(_root, IndexAssignments).TryGetValue(local, out var assignments) ? assignments : [];
 
         /// <summary>Pushes the operations that are not <see langword="null"/>, so that they are taken in their order.</summary>
         /// <param name="operations">The operations.</param>

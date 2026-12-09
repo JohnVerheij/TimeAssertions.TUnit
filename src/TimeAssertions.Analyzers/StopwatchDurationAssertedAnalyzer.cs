@@ -14,8 +14,9 @@ namespace TimeAssertions.Analyzers;
 /// Reports <c>TIMEA005</c> (info) when the value given to TUnit's <c>Assert.That</c> is a duration measured with a
 /// <c>Stopwatch</c> (<c>Elapsed</c>, <c>ElapsedMilliseconds</c>, <c>ElapsedTicks</c>, <c>Stopwatch.GetElapsedTime</c>) or
 /// with <c>TimeProvider.System.GetElapsedTime</c>: the read itself, through conversions, members of the
-/// <c>TimeSpan</c> and operators, either result of <c>?:</c>, returned by a lambda, passed on by an assignment, or held by
-/// a local whose last assignment before the read is such a value. A read that is only an argument of another call or constructor, or part of
+/// <c>TimeSpan</c> and operators, either result of <c>?:</c>, either operand of <c>??</c>, returned by a lambda, passed on
+/// by an assignment, or held by a local whose last assignment before the read is such a value; an assignment in a lambda
+/// or local function that does not also hold the read does not count. A read that is only an argument of another call or constructor, or part of
 /// an interpolated string, does not make the value a measured duration. A local given to an <see langword="out"/> or
 /// <see langword="ref"/> parameter, also as the receiver of a <c>ref this</c> extension method, holds the callee's value
 /// afterwards (an <see langword="in"/> or <c>ref readonly</c> parameter leaves it as it is), and one assigned by a
@@ -62,10 +63,16 @@ public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
     /// <param name="value">The value, the compound assignment that computes it, or the operation that overwrites the local
     /// with a value that is not followed (an <see langword="out"/> or <see langword="ref"/> argument, or a
     /// deconstruction).</param>
-    private sealed class Assignment(ILocalSymbol local, int end, IOperation value)
+    /// <param name="assignedBy">The operation that makes the assignment: a declarator, an assignment, an argument or a
+    /// deconstruction.</param>
+    private sealed class Assignment(ILocalSymbol local, int end, IOperation value, IOperation assignedBy)
     {
         /// <summary>Gets the local.</summary>
         public ILocalSymbol Local { get; } = local;
+
+        /// <summary>Gets the innermost lambda or local function the assignment is made in, or <see langword="null"/> for
+        /// one in the member's own body.</summary>
+        public IOperation? Function { get; } = TimeSymbols.EnclosingFunction(assignedBy);
 
         /// <summary>Gets the end of the assignment in the source.</summary>
         public int End { get; } = end;
@@ -95,7 +102,7 @@ public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
         {
             if (operation.Initializer is { } initializer)
             {
-                _assignments.Enqueue(new Assignment(operation.Symbol, operation.Syntax.Span.End, initializer.Value));
+                _assignments.Enqueue(new Assignment(operation.Symbol, operation.Syntax.Span.End, initializer.Value, operation));
             }
 
             return null;
@@ -109,7 +116,7 @@ public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
         {
             if (operation.Target is ILocalReferenceOperation local)
             {
-                _assignments.Enqueue(new Assignment(local.Local, operation.Syntax.Span.End, operation.Value));
+                _assignments.Enqueue(new Assignment(local.Local, operation.Syntax.Span.End, operation.Value, operation));
             }
 
             return null;
@@ -124,7 +131,7 @@ public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
         {
             if (operation.Target is ILocalReferenceOperation local)
             {
-                _assignments.Enqueue(new Assignment(local.Local, operation.Syntax.Span.End, operation));
+                _assignments.Enqueue(new Assignment(local.Local, operation.Syntax.Span.End, operation, operation));
             }
 
             return null;
@@ -142,7 +149,7 @@ public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
         {
             if (operation.Parameter?.RefKind is RefKind.Ref or RefKind.Out && operation.Value is ILocalReferenceOperation local)
             {
-                _assignments.Enqueue(new Assignment(local.Local, OverwriteEnd(operation), operation));
+                _assignments.Enqueue(new Assignment(local.Local, OverwriteEnd(operation), operation, operation));
             }
 
             return null;
@@ -171,7 +178,7 @@ public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
                         PushElements(targets, value, operation, pending);
                         break;
                     case ILocalReferenceOperation local:
-                        _assignments.Enqueue(new Assignment(local.Local, end, value));
+                        _assignments.Enqueue(new Assignment(local.Local, end, value, operation));
                         break;
                 }
             }
@@ -226,7 +233,7 @@ public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
             }
 
             var flow = new DurationFlow(symbols, _assignments);
-            foreach (var value in _assertions.Select(static assertion => assertion.Arguments[0].Value).Where(flow.IsMeasured))
+            foreach (var value in _assertions.Select(static assertion => TimeSymbols.Argument(assertion, assertion.TargetMethod.Parameters[0]).Value).Where(flow.IsMeasured))
             {
                 context.ReportDiagnostic(Diagnostic.Create(TimeDiagnostics.StopwatchDurationAsserted, value.Syntax.GetLocation()));
             }
@@ -326,11 +333,30 @@ public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
             }
         }
 
-        /// <summary>Gets the last assignment of a local that ends at or before <paramref name="position"/>.</summary>
+        /// <summary>Gets the last assignment of a local that a read sees: the last that ends at or before the read, made in
+        /// the member's own body or in a lambda or local function that also holds the read
+        /// (<see cref="TimeSymbols.IsSeenFrom"/>).</summary>
+        /// <param name="assignments">The local's assignments, in the order they end.</param>
+        /// <param name="read">The read of the local.</param>
+        /// <returns>The assignment, or <see langword="null"/> when the read sees none.</returns>
+        private static Assignment? LastSeenBy(List<Assignment> assignments, IOperation read)
+        {
+            for (var index = CountEndingBefore(assignments, read.Syntax.SpanStart) - 1; index >= 0; index--)
+            {
+                if (TimeSymbols.IsSeenFrom(assignments[index].Function, read))
+                {
+                    return assignments[index];
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>Counts the assignments of a local that end at or before <paramref name="position"/>.</summary>
         /// <param name="assignments">The local's assignments, in the order they end.</param>
         /// <param name="position">Where the local is read.</param>
-        /// <returns>The assignment, or <see langword="null"/> when none ends before the read.</returns>
-        private static Assignment? LastEndingBefore(List<Assignment> assignments, int position)
+        /// <returns>The number of assignments that end there or before.</returns>
+        private static int CountEndingBefore(List<Assignment> assignments, int position)
         {
             var low = 0;
             var high = assignments.Count;
@@ -347,14 +373,14 @@ public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
                 }
             }
 
-            return low is 0 ? null : assignments[low - 1];
+            return low;
         }
 
         /// <summary>
         /// Decides one step of the walk: whether <paramref name="operation"/> is itself a measured duration, and otherwise
         /// pushes the operations its value derives from: the operands of a conversion or an operator, the instance of a
         /// <c>TimeSpan</c> member, the value an assignment passes on (<c>a = b = stopwatch.Elapsed</c>), both results of
-        /// <c>?:</c> (not its condition), the values a lambda returns.
+        /// <c>?:</c> (not its condition) and both operands of <c>??</c>, the values a lambda returns.
         /// </summary>
         /// <param name="operation">The operation.</param>
         /// <param name="pending">The operations still to walk.</param>
@@ -382,6 +408,9 @@ public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
                     return false;
                 case IConditionalOperation conditional:
                     PushAll([conditional.WhenTrue, conditional.WhenFalse], pending);
+                    return false;
+                case ICoalesceOperation coalesce:
+                    PushAll([coalesce.Value, coalesce.WhenNull], pending);
                     return false;
                 case IDelegateCreationOperation { Target: IAnonymousFunctionOperation function }:
                     PushAll(OwnReturns(function.Body).Select(static returned => returned.ReturnedValue), pending);
@@ -422,12 +451,12 @@ public sealed class StopwatchDurationAssertedAnalyzer : DiagnosticAnalyzer
                 && (TimeSymbols.Is(call.TargetMethod.ContainingType, _symbols.Stopwatch)
                     || (call.Instance is { } instance && _symbols.IsTimeProviderSystem(instance)));
 
-        /// <summary>Whether a read of a local sees a measured duration: the verdict of the last assignment that ends before
-        /// the read, computed earlier in source order; a later assignment of another value replaces it.</summary>
+        /// <summary>Whether a read of a local sees a measured duration: the verdict of the last assignment the read sees,
+        /// computed earlier in source order; a later assignment of another value replaces it.</summary>
         /// <param name="local">The read.</param>
         /// <returns>Whether the local holds a measured duration there.</returns>
         private bool ReadsMeasured(ILocalReferenceOperation local)
             => _byLocal.TryGetValue(local.Local, out var assignments)
-                && LastEndingBefore(assignments, local.Syntax.SpanStart) is { Measured: true };
+                && LastSeenBy(assignments, local) is { Measured: true };
     }
 }
