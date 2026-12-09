@@ -112,6 +112,22 @@ internal sealed class FailureMessageTests
     }
 
     [Test]
+    public async Task HasAtMostActiveTimerCount(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var (_, time) = TwoTimers();
+
+        var message = await FailureOf(async () => await Assert.That(time).HasAtMostActiveTimerCount(1));
+
+        await Assert.That(message).IsEqualTo(Lines(
+            "Expected to have at most 1 active timer(s)",
+            "but found 2 (maximum=1, actual=2):",
+            TwoTimerSchedules,
+            string.Empty,
+            "at Assert.That(time).HasAtMostActiveTimerCount(1)"));
+    }
+
+    [Test]
     public async Task HasNextTimerDueApproximately(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();

@@ -22,12 +22,15 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- Alphabetical per dpfa Proj0015 -->
+    <!-- Alphabetical per dpfa Proj0015. The analyzer tests compile snippets with Roslyn and run the analyzers on them. -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
     <PackageReference Include="TUnit" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="../../src/TimeAssertions/TimeAssertions.csproj" />
+    <!-- The analyzers run on this project (Analyzer) and its tests drive them directly (the referenced assembly). -->
+    <ProjectReference Include="../../src/TimeAssertions.Analyzers/TimeAssertions.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="true" />
   </ItemGroup>
 
 </Project>

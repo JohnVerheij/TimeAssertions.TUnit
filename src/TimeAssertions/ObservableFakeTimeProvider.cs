@@ -11,8 +11,9 @@ namespace TimeAssertions;
 /// An <see cref="ObservableTimeProvider"/> over its own <see cref="FakeTimeProvider"/>: one object to inject
 /// into the code under test, to advance, and to assert on. Every <see cref="ObservableTimeProvider"/> member
 /// and assertion applies unchanged, and the advance helpers drive timer-based loops without real time:
-/// <see cref="AdvanceAndSettleAsync"/>, <see cref="AdvanceOnEachTimerUntilAsync"/>, and
-/// <see cref="AdvanceUntilAsync"/>.
+/// <see cref="AdvanceAndSettleAsync(TimeSpan, CancellationToken)"/> (also several times in a row),
+/// <see cref="AdvanceWhenTimersCreatedAsync"/> and <see cref="AdvanceAndSettleWhenTimersCreatedAsync"/> (once the loops
+/// have reached their waits), <see cref="AdvanceOnEachTimerUntilAsync"/>, and <see cref="AdvanceUntilAsync"/>.
 /// </summary>
 /// <remarks>
 /// Code under test that waits on the injected provider (a <c>Task.Delay(delay, timeProvider, ct)</c>, a
@@ -22,6 +23,10 @@ namespace TimeAssertions;
 /// </remarks>
 public sealed class ObservableFakeTimeProvider : ObservableTimeProvider
 {
+    /// <summary>The sentence that ends the message of a canceled settle wait of the settle helpers, with a leading space.</summary>
+    private const string SettleHint =
+        " A loop that ends after its timer fires arms no new one; for a periodic timer use AdvanceUntilAsync.";
+
     /// <summary>Initializes a provider over a new <see cref="FakeTimeProvider"/> with its default start time.</summary>
     public ObservableFakeTimeProvider()
         : this(new FakeTimeProvider())
@@ -106,8 +111,41 @@ public sealed class ObservableFakeTimeProvider : ObservableTimeProvider
             delta,
             nameof(delta),
             new AdvanceProgress(0, delta, TimeSpan.Zero, Shortened: false),
-            " A loop that ends after its timer fires arms no new one; for a periodic timer use AdvanceUntilAsync.",
+            SettleHint,
             cancellationToken);
+
+    /// <summary>
+    /// Advances the fake clock by <paramref name="delta"/> and settles, <paramref name="times"/> times in a row: each step
+    /// is <see cref="AdvanceAndSettleAsync(TimeSpan, CancellationToken)"/>.
+    /// </summary>
+    /// <param name="delta">The amount of time to advance in each step.</param>
+    /// <param name="times">The number of steps. Must be positive.</param>
+    /// <param name="cancellationToken">The only bound of the settle waits, typically the test's token.</param>
+    /// <returns>A task that completes once the loops woken by the last advance have armed their next timers.</returns>
+    /// <remarks>
+    /// Each step waits as <see cref="AdvanceAndSettleAsync(TimeSpan, CancellationToken)"/> does, so a step whose woken
+    /// loop ends and arms no new timer waits until <paramref name="cancellationToken"/> is canceled; the
+    /// <see cref="OperationCanceledException"/> then says how many advances were made. A token that is already canceled
+    /// stops the call before the next advance. The steps made before a failure stay made.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="delta"/> is negative, or <paramref name="times"/>
+    /// is not positive (both before the clock moves), or a step would move the clock past
+    /// <see cref="DateTimeOffset.MaxValue"/>. While <see cref="FakeTimeProvider.AutoAdvanceAmount"/> is set, that check is
+    /// left to the fake clock, because reading the clock would then move it.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before an advance,
+    /// or before the loops woken by an advance re-armed.</exception>
+    public async Task AdvanceAndSettleAsync(TimeSpan delta, int times, CancellationToken cancellationToken)
+    {
+        ThrowIfNegative(delta, nameof(delta));
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(times);
+
+        var progress = new AdvanceProgress(0, delta, TimeSpan.Zero, Shortened: false);
+        for (var step = 0; step < times; step++)
+        {
+            await AdvanceAndSettleCoreAsync(delta, nameof(delta), progress, SettleHint, cancellationToken).ConfigureAwait(false);
+            progress = progress.After(delta);
+        }
+    }
 
     /// <summary>
     /// Advances the fake clock by <paramref name="step"/> each time a timer has been created through this provider
@@ -220,7 +258,7 @@ public sealed class ObservableFakeTimeProvider : ObservableTimeProvider
 
     /// <summary>
     /// Advances the fake clock in steps of <paramref name="step"/>, settling after each step (see
-    /// <see cref="AdvanceAndSettleAsync"/>), until <paramref name="until"/> holds or
+    /// <see cref="AdvanceAndSettleAsync(TimeSpan, CancellationToken)"/>), until <paramref name="until"/> holds or
     /// <paramref name="maxAdvance"/> of fake time has passed. Suits loops driven by a periodic timer, for
     /// example "until <see cref="ObservableTimeProvider.TimerFireCount"/> reaches 6".
     /// </summary>
@@ -271,6 +309,112 @@ public sealed class ObservableFakeTimeProvider : ObservableTimeProvider
                 " A loop that ends after its timer fires arms no new one.",
                 cancellationToken).ConfigureAwait(false);
             progress = progress.After(next);
+        }
+    }
+
+    /// <summary>
+    /// Waits until at least <paramref name="count"/> timers have been created through this provider (see
+    /// <see cref="ObservableTimeProvider.TimersCreatedCount"/>), then advances the fake clock by <paramref name="delta"/>:
+    /// "once the loops have reached their waits, advance", in one call.
+    /// </summary>
+    /// <param name="count">The cumulative number of created timers to wait for, as in
+    /// <see cref="ObservableTimeProvider.WaitForTimersCreatedAsync"/>. Must be non-negative.</param>
+    /// <param name="delta">The amount of time to advance.</param>
+    /// <param name="cancellationToken">The only bound of the wait, typically the test's token. To fail sooner than the
+    /// test's timeout, pass a linked token with <see cref="CancellationTokenSource.CancelAfter(TimeSpan)"/>.</param>
+    /// <returns>A task that completes once the clock has been advanced.</returns>
+    /// <remarks>
+    /// <para>
+    /// A timer is counted once the inner provider has scheduled it, so the advance can never come too early for it. The
+    /// count is cumulative and covers every timer created through the provider, also one that was disposed since: to
+    /// count from a point in the test, start the operation with
+    /// <see cref="ObservableTimeProvider.StartAndWaitForTimersCreatedAsync"/> instead. When the count is already reached,
+    /// the clock moves on the calling thread before the call returns.
+    /// </para>
+    /// <para>
+    /// The advance does not wait for the woken loops; use
+    /// <see cref="AdvanceAndSettleWhenTimersCreatedAsync"/> for that. A token that is already canceled stops the call
+    /// before the clock moves.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> or <paramref name="delta"/> is negative
+    /// (before the wait), or the advance would move the clock past <see cref="DateTimeOffset.MaxValue"/>. While
+    /// <see cref="FakeTimeProvider.AutoAdvanceAmount"/> is set, that check is left to the fake clock, because reading the
+    /// clock would then move it.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the timers
+    /// were created. The message says how many timers were awaited and how many were created, and that the clock did not
+    /// move.</exception>
+    public async Task AdvanceWhenTimersCreatedAsync(long count, TimeSpan delta, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        ThrowIfNegative(delta, nameof(delta));
+
+        await WaitForTimersBeforeAdvanceAsync(count, delta, cancellationToken).ConfigureAwait(false);
+        AdvanceClock(delta, nameof(delta));
+    }
+
+    /// <summary>
+    /// Waits until at least <paramref name="count"/> timers have been created through this provider, then advances the
+    /// fake clock by <paramref name="delta"/> and waits, as <see cref="AdvanceAndSettleAsync(TimeSpan, CancellationToken)"/>
+    /// does, until the loops woken by the advance have armed their next timers.
+    /// </summary>
+    /// <param name="count">The cumulative number of created timers to wait for, as in
+    /// <see cref="ObservableTimeProvider.WaitForTimersCreatedAsync"/>. Must be non-negative.</param>
+    /// <param name="delta">The amount of time to advance.</param>
+    /// <param name="cancellationToken">The only bound of the waits, typically the test's token.</param>
+    /// <returns>A task that completes once the loops woken by the advance have armed their next timers.</returns>
+    /// <remarks>
+    /// The wait for the timers is that of <see cref="AdvanceWhenTimersCreatedAsync"/>, and the settle that of
+    /// <see cref="AdvanceAndSettleAsync(TimeSpan, CancellationToken)"/>: a loop that ends after its timer fired arms no
+    /// new one, so the settle then runs until <paramref name="cancellationToken"/> is canceled, and the
+    /// <see cref="OperationCanceledException"/> says how many timers fired and how many were armed.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> or <paramref name="delta"/> is negative
+    /// (before the wait), or the advance would move the clock past <see cref="DateTimeOffset.MaxValue"/>. While
+    /// <see cref="FakeTimeProvider.AutoAdvanceAmount"/> is set, that check is left to the fake clock, because reading the
+    /// clock would then move it.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the timers
+    /// were created (the clock did not move), before the advance, or before the woken loops re-armed.</exception>
+    public async Task AdvanceAndSettleWhenTimersCreatedAsync(long count, TimeSpan delta, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        ThrowIfNegative(delta, nameof(delta));
+
+        await WaitForTimersBeforeAdvanceAsync(count, delta, cancellationToken).ConfigureAwait(false);
+        await AdvanceAndSettleCoreAsync(
+            delta,
+            nameof(delta),
+            new AdvanceProgress(0, delta, TimeSpan.Zero, Shortened: false),
+            SettleHint,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Waits until at least <paramref name="count"/> timers have been created, and on cancellation throws an
+    /// <see cref="OperationCanceledException"/> that names the advance the wait guarded and says the clock did not move.
+    /// </summary>
+    /// <param name="count">The cumulative number of created timers to wait for.</param>
+    /// <param name="delta">The advance that follows the wait, for the message.</param>
+    /// <param name="cancellationToken">The only bound of the wait.</param>
+    /// <returns>A task that completes once the timers have been created.</returns>
+    private async Task WaitForTimersBeforeAdvanceAsync(long count, TimeSpan delta, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await WaitUntilAsync(provider => provider.TimersCreatedCount >= count, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException exception)
+        {
+            // A token that is already canceled stops the wait also when the timers exist.
+            var created = TimersCreatedCount;
+            var message = created >= count
+                ? string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Waited for {count} timer(s) created before advancing by {delta}: {created} timer(s) were created, but the token was canceled before the advance; the clock did not move.")
+                : string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Waited for {count} timer(s) created before advancing by {delta}, but {created} timer(s) were created before the wait was canceled; the clock did not move.");
+            throw new OperationCanceledException(message, exception, cancellationToken);
         }
     }
 

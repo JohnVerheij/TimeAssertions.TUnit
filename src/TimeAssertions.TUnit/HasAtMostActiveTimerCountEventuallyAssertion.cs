@@ -119,14 +119,7 @@ public sealed class HasAtMostActiveTimerCountEventuallyAssertion : Assertion<Obs
     /// <summary>Describes the active-timer count found and the timers, for a failure or a cancellation.</summary>
     /// <param name="provider">The provider waited on.</param>
     /// <returns>The count found against the maximum, and the timers' schedules.</returns>
-    private string Describe(ObservableTimeProvider provider)
-    {
-        var active = provider.ActiveTimers;
-        return string.Create(
-                CultureInfo.InvariantCulture,
-                $"found {active.Count} (maximum={_count}, actual={active.Count})")
-            + TimeRenderingHelpers.FormatActiveTimerSurvivors(active);
-    }
+    private string Describe(ObservableTimeProvider provider) => ActiveTimerAssertions.DescribeAtMost(provider.ActiveTimers, _count);
 
     /// <inheritdoc/>
     protected override string GetExpectation()

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using TimeAssertions;
 using TUnit.Assertions.Attributes;
 using TUnit.Assertions.Core;
@@ -128,6 +129,36 @@ public static class ActiveTimerAssertions
         return active.Count >= count
             ? AssertionResult.Passed
             : AssertionResult.Failed(TimeRenderingHelpers.FormatActiveTimerAtLeastShortfall(active, count));
+    }
+
+    /// <summary>
+    /// Asserts that at most <paramref name="count"/> timers created through the <see cref="ObservableTimeProvider"/> are
+    /// currently active: the synchronous upper bound next to <see cref="HasActiveTimerCount"/> and
+    /// <see cref="HasAtLeastActiveTimerCount"/>, for "the active set stays bounded" once the code under test has settled.
+    /// </summary>
+    /// <param name="value">The observable provider that tracked the timers.</param>
+    /// <param name="count">The maximum expected active-timer count. Must be non-negative.</param>
+    /// <returns><see cref="AssertionResult.Passed"/> when the active count is at most <paramref name="count"/>;
+    /// otherwise <see cref="AssertionResult.Failed(string)"/> naming the active timers' schedules, with a
+    /// <c>(maximum=N, actual=M)</c> trailer.</returns>
+    /// <remarks>
+    /// An undisposed timer counts as active also when it is disabled, as for every active-timer assertion. To wait until
+    /// the count falls to the bound, for example after a disposal on a continuation, use
+    /// <c>HasAtMostActiveTimerCountEventually</c>.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="value"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is negative.</exception>
+    [GenerateAssertion(ExpectationMessage = "to have at most {count} active timer(s)", InlineMethodBody = false)]
+    public static AssertionResult HasAtMostActiveTimerCount(this ObservableTimeProvider value, int count)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+
+        // One snapshot decides and describes, so a timer created meanwhile cannot make the message contradict the verdict.
+        var active = value.ActiveTimers;
+        return active.Count <= count
+            ? AssertionResult.Passed
+            : AssertionResult.Failed(DescribeAtMost(active, count));
     }
 
     /// <summary>
@@ -335,6 +366,16 @@ public static class ActiveTimerAssertions
             ? AssertionResult.Passed
             : AssertionResult.Failed(TimeRenderingHelpers.FormatTimerFireShortfall(actual, count, value.ActiveTimers));
     }
+
+    /// <summary>Describes an active-timer count above a maximum and the timers, for <see cref="HasAtMostActiveTimerCount"/>
+    /// and <see cref="HasAtMostActiveTimerCountEventuallyAssertion"/>: <c>found 3 (maximum=2, actual=3):</c> and the
+    /// schedules.</summary>
+    /// <param name="active">The timers active when the assertion ran.</param>
+    /// <param name="maximum">The maximum active-timer count.</param>
+    /// <returns>The count found against the maximum, and the timers' schedules.</returns>
+    internal static string DescribeAtMost(IReadOnlyList<ActiveTimerInfo> active, int maximum)
+        => string.Create(CultureInfo.InvariantCulture, $"found {active.Count} (maximum={maximum}, actual={active.Count})")
+            + TimeRenderingHelpers.FormatActiveTimerSurvivors(active);
 
     /// <summary>Counts the timers in <paramref name="timers"/> that carry <paramref name="dueTime"/>.</summary>
     /// <param name="timers">The timers to inspect.</param>

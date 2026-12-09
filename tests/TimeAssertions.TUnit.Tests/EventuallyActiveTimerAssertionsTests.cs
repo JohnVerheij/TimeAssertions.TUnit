@@ -331,6 +331,65 @@ internal sealed class EventuallyActiveTimerAssertionsTests
         }).Throws<ArgumentOutOfRangeException>();
     }
 
+    /// <summary><c>HasAtMostActiveTimerCount(n)</c> passes when the active count is at or below the upper bound,
+    /// a disabled timer that is not disposed counting as active.</summary>
+    [Test]
+    [Arguments(2, DisplayName = "HasAtMost_OnTheBound")]
+    [Arguments(5, DisplayName = "HasAtMost_BelowTheBound")]
+    public async Task HasAtMostActiveTimerCount_WithinBound_Passes(int maximum, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var time = NewProvider();
+        _ = time.CreateTimer(static _ => { }, state: null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(5));
+        _ = time.CreateTimer(static _ => { }, state: null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        await Assert.That(time).HasAtMostActiveTimerCount(maximum).Because("the drained set stays bounded");
+    }
+
+    /// <summary><c>HasAtMostActiveTimerCount(0)</c> passes on a fresh provider and after every timer was disposed.</summary>
+    [Test]
+    public async Task HasAtMostActiveTimerCount_ZeroBound_PassesWithoutActiveTimers(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var time = NewProvider();
+        await Assert.That(time).HasAtMostActiveTimerCount(0);
+        time.CreateTimer(static _ => { }, state: null, TimeSpan.FromSeconds(1), Timeout.InfiniteTimeSpan).Dispose();
+        await Assert.That(time).HasAtMostActiveTimerCount(0);
+    }
+
+    /// <summary><c>HasAtMostActiveTimerCount(n)</c> fails when more timers are active, naming the maximum and the actual
+    /// count and listing every active timer, with the reason given by <c>Because</c>.</summary>
+    [Test]
+    public async Task HasAtMostActiveTimerCount_AboveBound_Fails(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var time = NewProvider();
+        _ = time.CreateTimer(static _ => { }, state: null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(5));
+        _ = time.CreateTimer(static _ => { }, state: null, TimeSpan.FromSeconds(30), Timeout.InfiniteTimeSpan);
+
+        var exception = await Assert.That(async () =>
+        {
+            await Assert.That(time).HasAtMostActiveTimerCount(1).Because("evicted entries dispose their timers");
+        }).Throws<AssertionException>();
+
+        await Assert.That(exception!.Message).Contains("but found 2 (maximum=1, actual=2):");
+        await Assert.That(exception.Message).Contains("[dueTime=1.0s, period=5.0s]");
+        await Assert.That(exception.Message).Contains("[dueTime=30.0s, period=one-shot]");
+        await Assert.That(exception.Message).Contains("evicted entries dispose their timers");
+    }
+
+    /// <summary>A negative maximum and a null provider are rejected.</summary>
+    [Test]
+    public async Task HasAtMostActiveTimerCount_InvalidArguments_Throw(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var time = NewProvider();
+        await Assert.That(async () =>
+        {
+            await Assert.That(time).HasAtMostActiveTimerCount(-1);
+        }).Throws<ArgumentOutOfRangeException>();
+        await Assert.That(() => ActiveTimerAssertions.HasAtMostActiveTimerCount(null!, 1)).Throws<ArgumentNullException>();
+    }
+
     // --- token-only form ---
     // The (ct) form has no real-time bound: only the token ends the wait. The (timeout), (timeout, ct) and
     // (ct) shapes are all generated from the assertion constructors.

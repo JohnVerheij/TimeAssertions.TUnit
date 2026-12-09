@@ -29,8 +29,9 @@ namespace TimeAssertions;
 /// </para>
 /// <para>
 /// Every observed change (a timer created, changed, fired, or disposed) wakes the waits:
-/// <see cref="WaitUntilAsync"/>, <see cref="WaitForTimersCreatedAsync"/>, and
-/// <see cref="WaitForTimersDisposedAsync"/> re-check their condition at the moment the state changes,
+/// <see cref="WaitUntilAsync"/>, <see cref="WaitForTimersCreatedAsync"/>,
+/// <see cref="WaitForTimersDisposedAsync"/>, and <see cref="StartAndWaitForTimersCreatedAsync"/> re-check their condition
+/// at the moment the state changes,
 /// with no polling and no real-time delay; the <see cref="CancellationToken"/> is the only bound.
 /// </para>
 /// <para>
@@ -332,6 +333,112 @@ public class ObservableTimeProvider : TimeProvider
     /// message says how many timers were awaited and how many were disposed.</exception>
     public Task WaitForTimersDisposedAsync(long count, CancellationToken cancellationToken)
         => WaitForCountAsync(static provider => provider.TimersDisposedCount, count, "disposed", cancellationToken);
+
+    /// <summary>
+    /// Starts an operation and waits until at least <paramref name="count"/> timers have been created through this
+    /// provider since it started; returns the operation's task without waiting for it to complete. For an operation that
+    /// waits on a timer, such as a call held at a gate with a deadline: counting starts just before
+    /// <paramref name="start"/> runs, so the timers created earlier need no counting.
+    /// </summary>
+    /// <param name="start">Starts the operation and returns its task, for example <c>() => client.PublishAsync(message, ct)</c>.
+    /// It runs on the calling thread.</param>
+    /// <param name="count">The number of timers to wait for, counted from the start. Must be positive.</param>
+    /// <param name="cancellationToken">The only bound of the wait, typically the test's token. To fail sooner than the
+    /// test's timeout, pass a linked token with <see cref="CancellationTokenSource.CancelAfter(TimeSpan)"/>.</param>
+    /// <returns>The operation's task, once <paramref name="count"/> timers have been created since it started; await it
+    /// or assert on it later.</returns>
+    /// <remarks>
+    /// <para>
+    /// The wait confirms creations, not that the timers are still pending, as <see cref="WaitForTimersCreatedAsync"/>
+    /// does. The count is the whole provider's: a timer that other code creates after the start counts too, so rely on it
+    /// when the operation is the only code creating timers meanwhile.
+    /// </para>
+    /// <para>
+    /// The operation is observed while the call waits. When it completes before <paramref name="count"/> timers were
+    /// created, the call completes as the operation did: a fault rethrows the operation's (first) exception and a
+    /// cancellation its <see cref="OperationCanceledException"/>; a successful completion throws an
+    /// <see cref="InvalidOperationException"/> that says how many timers were created. A test whose operation completes
+    /// without its timer so fails at once, not when its own timeout ends the wait.
+    /// </para>
+    /// <para>
+    /// An operation with a result comes back as a <see cref="Task"/>: keep its <see cref="Task{TResult}"/> in a variable of
+    /// your own (assigned in <paramref name="start"/>), or cast the returned task, to read the result.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="start"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is not positive.</exception>
+    /// <exception cref="InvalidOperationException"><paramref name="start"/> returned <see langword="null"/>, or the
+    /// operation completed successfully before <paramref name="count"/> timers were created.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the operation
+    /// started (it is then not started), or it ended the wait and the operation was still running when the call checked,
+    /// after the wait; the message says how many timers were created, also when all were created by then. Also the
+    /// operation's own cancellation, when the operation was canceled before <paramref name="count"/> timers were
+    /// created.</exception>
+    [SuppressMessage(
+        "Usage",
+        "VSTHRD003:Avoid awaiting foreign Tasks",
+        Justification = "Observing the operation that this method starts is its documented contract: a failure before its timers exist is rethrown. Test code runs without a SynchronizationContext or JoinableTaskFactory, so there is no thread to deadlock.")]
+    public async Task<Task> StartAndWaitForTimersCreatedAsync(Func<Task> start, long count, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(start);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count);
+        if (cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException("The token was canceled before the operation started.", cancellationToken);
+        }
+
+        var mark = TimersCreatedCount;
+        var operation = start()
+            ?? throw new InvalidOperationException("The start delegate returned null instead of the operation's task.");
+
+        // The wait for the timers ends with the call: it is canceled and awaited here, so none outlives it.
+        bool waitCanceled;
+        using (var timerWait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+        {
+            var created = WaitUntilAsync(provider => provider.TimersCreatedCount - mark >= count, timerWait.Token);
+            _ = await Task.WhenAny(created, operation).ConfigureAwait(false);
+
+            // Only the caller's token can have canceled the wait yet: the call cancels it just below.
+            waitCanceled = created.IsCanceled;
+            await timerWait.CancelAsync().ConfigureAwait(false);
+            await created.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+
+        // A token canceled while the operation runs ends the call, as the token is checked first in WaitUntilAsync, even
+        // when the count is reached by then. Otherwise the count decides, whichever task ended the wait: a timer created
+        // just before the operation completed counts. The operation's state is read once, before the count, so an
+        // operation that completes during these checks gets one outcome.
+        var completed = operation.IsCompleted;
+        var since = TimersCreatedCount - mark;
+        if (since >= count && (!waitCanceled || completed))
+        {
+            return operation;
+        }
+
+        if (completed)
+        {
+            await operation.ConfigureAwait(false);
+            throw new InvalidOperationException(
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"The operation completed before {count} timer(s) were created after it started: {since} timer(s) were created."));
+        }
+
+        throw new OperationCanceledException(StartCanceledMessage(count, since), cancellationToken);
+    }
+
+    /// <summary>Describes the cancellation of <see cref="StartAndWaitForTimersCreatedAsync"/> while the operation runs.</summary>
+    /// <param name="count">The number of timers waited for.</param>
+    /// <param name="since">The number of timers created since the operation started.</param>
+    /// <returns>The message: how many timers were awaited and created, and that the operation is still running.</returns>
+    private static string StartCanceledMessage(long count, long since)
+        => since < count
+            ? string.Create(
+                CultureInfo.InvariantCulture,
+                $"Waited for {count} timer(s) created after the operation started, but {since} timer(s) were created before the wait was canceled; the operation is still running.")
+            : string.Create(
+                CultureInfo.InvariantCulture,
+                $"Waited for {count} timer(s) created after the operation started; {since} timer(s) were created, but the token was canceled first; the operation is still running.");
 
     /// <summary>
     /// Waits until <paramref name="read"/> reaches <paramref name="count"/>, and on cancellation throws an
