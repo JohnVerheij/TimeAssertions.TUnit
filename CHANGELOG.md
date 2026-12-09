@@ -36,7 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`TUnit.Assertions`** and **`TUnit.Core`** minimum versions raised from 1.85.0 to 1.90.6.
 - **`Microsoft.Extensions.TimeProvider.Testing`** minimum version raised from 10.11.0 to 10.11.1 on `net10.0`.
-- **`Microsoft.Extensions.TimeProvider.Testing`** minimum version raised from 11.0.0 to 11.0.1 on `net11.0`.
+- **`Microsoft.Extensions.TimeProvider.Testing`** minimum version raised from 11.0.0 to 11.1.0 on `net11.0`.
 - **The README section on MA0166** says that MA0166 also offers the fake clock for a `Task.Delay` in a test, which then waits for an advance that no one makes.
 
 ## [0.12.0] - 2026-11-15: .NET 11, timer assertion and timeline rendering fixes
