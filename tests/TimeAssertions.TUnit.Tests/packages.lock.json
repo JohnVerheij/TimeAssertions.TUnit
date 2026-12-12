@@ -10,9 +10,9 @@
       },
       "Meziantou.Analyzer": {
         "type": "Direct",
-        "requested": "[3.0.346, )",
-        "resolved": "3.0.346",
-        "contentHash": "v2BdV5Q+uzjsBdtq6OP//4XvZvy4Wts7x1t4lPRbLUf/s9PKfm/ixjlWBSbu0oDA/cTJKNsDgNiKhYcpxTXzpg=="
+        "requested": "[3.0.354, )",
+        "resolved": "3.0.354",
+        "contentHash": "YNLhRctGEHazSMLbG9mwHjt4Tyl7r2Qd/dZl4OclI0NO2t25M+ZrH/93rDfKKLcWhOGrUjYpBKJYazihnPeMDg=="
       },
       "Microsoft.VisualStudio.Threading.Analyzers": {
         "type": "Direct",
@@ -138,7 +138,7 @@
           "Microsoft.Extensions.TimeProvider.Testing": "[10.11.1, )",
           "TUnit.Assertions": "[1.90.6, )",
           "TUnit.Core": "[1.90.6, )",
-          "TimeAssertions": "[0.12.0, )"
+          "TimeAssertions": "[0.13.0, )"
         }
       },
       "Microsoft.Extensions.TimeProvider.Testing": {
@@ -169,9 +169,9 @@
       },
       "Meziantou.Analyzer": {
         "type": "Direct",
-        "requested": "[3.0.346, )",
-        "resolved": "3.0.346",
-        "contentHash": "v2BdV5Q+uzjsBdtq6OP//4XvZvy4Wts7x1t4lPRbLUf/s9PKfm/ixjlWBSbu0oDA/cTJKNsDgNiKhYcpxTXzpg=="
+        "requested": "[3.0.354, )",
+        "resolved": "3.0.354",
+        "contentHash": "YNLhRctGEHazSMLbG9mwHjt4Tyl7r2Qd/dZl4OclI0NO2t25M+ZrH/93rDfKKLcWhOGrUjYpBKJYazihnPeMDg=="
       },
       "Microsoft.VisualStudio.Threading.Analyzers": {
         "type": "Direct",
@@ -297,7 +297,7 @@
           "Microsoft.Extensions.TimeProvider.Testing": "[11.1.0, )",
           "TUnit.Assertions": "[1.90.6, )",
           "TUnit.Core": "[1.90.6, )",
-          "TimeAssertions": "[0.12.0, )"
+          "TimeAssertions": "[0.13.0, )"
         }
       },
       "Microsoft.Extensions.TimeProvider.Testing": {
