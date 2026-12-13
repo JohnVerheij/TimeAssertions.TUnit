@@ -209,6 +209,20 @@ await Assert.That(asyncOp)
     .And.WithinTimeBudget(TimeSpan.FromMilliseconds(500));
 ```
 
+When the timed work is several statements, not one expression, pass a local function or other delegate as the `Assert.That` source so the budget covers the whole block:
+
+```csharp
+async Task PublishAllAndAwaitDeliveryAsync()
+{
+    await bus.PublishAllAsync(cancellationToken);
+    await delivery.WaitUntilDrainedAsync(cancellationToken);
+}
+
+await Assert.That(PublishAllAndAwaitDeliveryAsync)
+    .ThrowsNothing()
+    .And.WithinTimeBudget(TimeSpan.FromMilliseconds(maxTotalMs));
+```
+
 It composes with the chains of the sibling packages (LogAssertions, SnapshotAssertions, ...) the same way:
 
 ```csharp no-compile
@@ -631,7 +645,17 @@ For tests that need to surface the measured elapsed even on the success path, th
 
 ## Analyzers
 
-The TimeAssertions package ships analyzers with six rules for test code, so a project that references TimeAssertions.TUnit gets them too. Two are warnings, for code that is wrong wherever it appears. The others are information, for advice that depends on what the test does: the IDE shows them, the build output does not, and they never break a build that treats warnings as errors. Raise a rule in `.editorconfig` to enforce it (see [Configuring the rules](#configuring-the-rules)). Each diagnostic links to its section below.
+The TimeAssertions package ships analyzers with six rules for test code, so a project that references TimeAssertions.TUnit gets them too. Two are warnings, for code that is wrong wherever it appears. The others are information by default (`TIMEA001`, `TIMEA003`, `TIMEA005`, and `TIMEA006` when enabled): the IDE shows them as suggestions, they do not appear in build output, and they do not fail a build that treats warnings as errors.
+
+In a project with `AnalysisMode=All`, or with `dotnet_analyzer_diagnostic.severity = warning` in `.editorconfig`, every analyzer diagnostic is at least a warning, including those Info rules, so `TreatWarningsAsErrors` fails on them. To keep them informational in that setup:
+
+```ini
+dotnet_diagnostic.TIMEA001.severity = suggestion
+dotnet_diagnostic.TIMEA003.severity = suggestion
+dotnet_diagnostic.TIMEA005.severity = suggestion
+```
+
+Raise a rule in `.editorconfig` to enforce it (see [Configuring the rules](#configuring-the-rules)). Each diagnostic links to its section below.
 
 | Rule | Severity | Reports |
 |---|---|---|
@@ -651,7 +675,12 @@ The package is for test projects only, so the rules read every file of a project
 What to write instead:
 
 - Code that simulates the code under test, such as a fake that answers after a latency, waits on the `TimeProvider` the test controls: `Task.Delay(latency, timeProvider, cancellationToken)`.
-- A test that waits for an effect waits for the effect itself: an `*Eventually` timer assertion for timer state, an [advance helper](#driving-timer-loops-without-real-time) for a loop on the fake clock, TUnit's `Eventually` for anything else.
+- A test that waits for an effect waits for the effect itself: an `*Eventually` timer assertion for timer state, an [advance helper](#driving-timer-loops-without-real-time) for a loop on the fake clock, and TUnit's `WaitsFor` or `Eventually` for state that no timer change signals, not `Task.Delay` and not `TimeProvider.System`:
+
+```csharp
+await Assert.That(() => bus.IsConnected)
+    .WaitsFor(c => c.IsTrue(), TimeSpan.FromSeconds(3), cancellationToken: cancellationToken);
+```
 
 Left alone: `Task.Delay` with any `TimeProvider`, `TimeProvider.System` included (an explicit choice where a test talks to a real system), and the bounds `WaitAsync(timeout, ...)`, `new CancellationTokenSource(timeout)` and `CancelAfter`. A `Task.Delay` given to `Task.WhenAny` together with at least one other task that is not itself a `Task.Delay` is a bound too: the code waits for the other task, at most that long. It counts as an argument (`Task.WhenAny(work, Task.Delay(timeout))`) or as an element of an array (`new[] { work, Task.Delay(timeout) }`) or a collection expression (`[work, Task.Delay(timeout)]`) given to it. Reported are a delay given to `Task.WhenAny` alone (`Task.WhenAny(Task.Delay(5000))`) or only with other delays (`Task.WhenAny(Task.Delay(50), Task.Delay(100))`), both plain waits, one given only with a spread (`[.. tasks, Task.Delay(50)]`), whose tasks are not known, and one in a `List<Task>` or another collection, or held in a variable first. `work.WaitAsync(timeout, cancellationToken)` says the same as the bound more clearly, and throws a `TimeoutException` instead of returning the delay. A source that has to take real time, such as the slow operation of a `WithinTimeBudget` test, is what the rule leaves at information for. A real-time wait in a method that also moves a fake clock is `TIMEA002` instead.
 
@@ -727,6 +756,20 @@ For an upper bound, put the budget on the assertion of the operation, and start 
 await Assert.That(() => service.ProcessAsync(cancellationToken))
     .ThrowsNothing()
     .And.WithinTimeBudget(TimeSpan.FromMilliseconds(500));
+```
+
+When the timed part is several statements, use a local function (or another named delegate) the same way:
+
+```csharp
+async Task PublishAllAndAwaitDeliveryAsync()
+{
+    await bus.PublishAllAsync(cancellationToken);
+    await delivery.WaitUntilDrainedAsync(cancellationToken);
+}
+
+await Assert.That(PublishAllAndAwaitDeliveryAsync)
+    .ThrowsNothing()
+    .And.WithinTimeBudget(TimeSpan.FromMilliseconds(maxTotalMs));
 ```
 
 For a lower bound ("it waits 5 s before it retries"), assert what the code scheduled on a fake clock, such as `HasTimerScheduled(TimeSpan.FromSeconds(5))`. The rule is information, not a warning, because a budget measures real time too.

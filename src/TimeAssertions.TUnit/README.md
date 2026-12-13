@@ -61,7 +61,7 @@ Samples take the test method's own `CancellationToken` parameter; `TestContext.C
 | `HasUtcNow(DateTimeOffset)` / `HasUtcNowApproximately(expected, tolerance)` | `FakeTimeProvider` is at exact / approximate moment |
 | `IsRecent(TimeSpan, TimeProvider?)` | `DateTimeOffset` is within window before "now" of supplied (or system) clock |
 | `IsBeforeNow(TimeProvider)` / `IsAfterNow(TimeProvider)` | `DateTimeOffset` ordering relative to supplied clock |
-| `WithinTimeBudget(TimeSpan)` | Cross-cutting timing budget; chains via `.And` after any behavioral assertion |
+| `WithinTimeBudget(TimeSpan)` | Cross-cutting timing budget; chains via `.And` after any behavioral assertion. Pass a local function or other delegate as the `Assert.That` source when the timed work is several statements (see [full docs](https://timeassertions.dev/#cross-cutting-timing-budget)) |
 | `WithinTimeBudgetCapturing(TimeSpan, Action<TimeSpan>)` | Same as `WithinTimeBudget` plus a callback that receives the measured elapsed on every evaluation path except external cancellation (added in v0.2.0; cancellation-skip behavior added in v0.5.0) |
 | `WasInvokedAtMostOncePer(this IReadOnlyList<DateTimeOffset>, TimeSpan interval)` | Rate-limit assertion on a recorded invocation log: every consecutive gap is at least `interval` (added in v0.5.0) |
 | `HasNoActiveTimers()` / `HasActiveTimerCount(int)` on `ObservableTimeProvider` | Timer-leak assertions: no undisposed timers / exact active-timer count, naming each survivor by its schedule on failure (added in v0.6.0) |
@@ -94,7 +94,7 @@ When the test's token ends a wait, the cancellation says what the wait saw, for 
 
 ## Analyzers
 
-`TimeAssertions`, which this package brings, ships analyzers with six rules for test code (since v0.13.0). Warnings for code that is wrong wherever it appears, information for advice; raise a rule in `.editorconfig` to enforce it.
+`TimeAssertions`, which this package brings, ships analyzers with six rules for test code (since v0.13.0). Warnings for code that is wrong wherever it appears; `TIMEA001`, `TIMEA003`, and `TIMEA005` are information by default. In a project with `AnalysisMode=All` or `dotnet_analyzer_diagnostic.severity = warning`, those Info rules become warnings too, so `TreatWarningsAsErrors` fails on them unless you set `dotnet_diagnostic.TIMEA001.severity = suggestion` (and the same for `TIMEA003` and `TIMEA005`). Raise a rule in `.editorconfig` to enforce it.
 
 | Rule | Severity | Reports |
 |---|---|---|
