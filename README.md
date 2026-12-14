@@ -647,7 +647,7 @@ For tests that need to surface the measured elapsed even on the success path, th
 
 The TimeAssertions package ships analyzers with six rules for test code, so a project that references TimeAssertions.TUnit gets them too. Two are warnings, for code that is wrong wherever it appears. The others are information by default (`TIMEA001`, `TIMEA003`, `TIMEA005`, and `TIMEA006` when enabled): the IDE shows them as suggestions, they do not appear in build output, and they do not fail a build that treats warnings as errors.
 
-In a project with `AnalysisMode=All`, or with `dotnet_analyzer_diagnostic.severity = warning` in `.editorconfig`, every analyzer diagnostic is at least a warning, including those Info rules, so `TreatWarningsAsErrors` fails on them. To keep them informational in that setup:
+In a project with `dotnet_analyzer_diagnostic.severity = warning` in `.editorconfig`, every analyzer diagnostic is at least a warning, including those Info rules, so `TreatWarningsAsErrors` fails on them. `AnalysisMode=All` alone does not do this: it raises only the .NET SDK's own `CA` rules. To keep them informational in that setup:
 
 ```ini
 dotnet_diagnostic.TIMEA001.severity = suggestion
