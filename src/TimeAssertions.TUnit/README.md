@@ -94,7 +94,7 @@ When the test's token ends a wait, the cancellation says what the wait saw, for 
 
 ## Analyzers
 
-`TimeAssertions`, which this package brings, ships analyzers with six rules for test code (since v0.13.0). Warnings for code that is wrong wherever it appears; `TIMEA001`, `TIMEA003`, and `TIMEA005` are information by default. In a project with `dotnet_analyzer_diagnostic.severity = warning` (a blanket severity for every analyzer; `AnalysisMode=All` alone raises only the SDK's `CA` rules), those Info rules become warnings too, so `TreatWarningsAsErrors` fails on them unless you set `dotnet_diagnostic.TIMEA001.severity = suggestion` (and the same for `TIMEA003` and `TIMEA005`). Raise a rule in `.editorconfig` to enforce it.
+`TimeAssertions`, which this package brings, ships analyzers with six rules for test code (since v0.13.0). Warnings for code that is wrong wherever it appears; `TIMEA001`, `TIMEA003`, and `TIMEA005` are information by default. In a project with `dotnet_analyzer_diagnostic.severity = warning` (a blanket severity for every analyzer rule that is enabled by default and has no more specific severity entry; `AnalysisMode=All` alone raises only the SDK's `CA` rules), those Info rules become warnings too, so `TreatWarningsAsErrors` fails on them unless you set `dotnet_diagnostic.TIMEA001.severity = suggestion` (and the same for `TIMEA003` and `TIMEA005`): an entry for one rule takes precedence over the blanket one. `TIMEA006` is off by default and stays off under the blanket entry; only a `dotnet_diagnostic.TIMEA006.severity` entry turns it on. Raise a rule in `.editorconfig` to enforce it.
 
 | Rule | Severity | Reports |
 |---|---|---|

@@ -209,18 +209,21 @@ await Assert.That(asyncOp)
     .And.WithinTimeBudget(TimeSpan.FromMilliseconds(500));
 ```
 
-When the timed work is several statements, not one expression, pass a local function or other delegate as the `Assert.That` source so the budget covers the whole block:
+When the timed work is several statements, not one expression, pass a local function or other delegate as the `Assert.That` source so the budget covers the whole block. Bound a wait in the block as well: the budget is checked after the block completes, so it does not end a wait that never completes. With the bound, a delivery that never drains makes `WaitAsync` throw a `TimeoutException` after `budget`, and `ThrowsNothing` reports it; without it, the test waits until its token is canceled:
 
 ```csharp
+var budget = TimeSpan.FromMilliseconds(maxTotalMs);
+
 async Task PublishAllAndAwaitDeliveryAsync()
 {
     await bus.PublishAllAsync(cancellationToken);
-    await delivery.WaitUntilDrainedAsync(cancellationToken);
+    // WithinTimeBudget does not end a wait that never completes: bound it.
+    await delivery.WaitUntilDrainedAsync(cancellationToken).WaitAsync(budget, cancellationToken);
 }
 
 await Assert.That(PublishAllAndAwaitDeliveryAsync)
     .ThrowsNothing()
-    .And.WithinTimeBudget(TimeSpan.FromMilliseconds(maxTotalMs));
+    .And.WithinTimeBudget(budget);
 ```
 
 It composes with the chains of the sibling packages (LogAssertions, SnapshotAssertions, ...) the same way:
@@ -647,7 +650,7 @@ For tests that need to surface the measured elapsed even on the success path, th
 
 The TimeAssertions package ships analyzers with six rules for test code, so a project that references TimeAssertions.TUnit gets them too. Two are warnings, for code that is wrong wherever it appears. The others are information by default (`TIMEA001`, `TIMEA003`, `TIMEA005`, and `TIMEA006` when enabled): the IDE shows them as suggestions, they do not appear in build output, and they do not fail a build that treats warnings as errors.
 
-In a project with `dotnet_analyzer_diagnostic.severity = warning` in `.editorconfig`, every analyzer diagnostic is at least a warning, including those Info rules, so `TreatWarningsAsErrors` fails on them. `AnalysisMode=All` alone does not do this: it raises only the .NET SDK's own `CA` rules. To keep them informational in that setup:
+In a project with `dotnet_analyzer_diagnostic.severity = warning` in `.editorconfig`, every analyzer rule that is enabled by default and has no more specific severity entry is a warning, `TIMEA001`, `TIMEA003`, and `TIMEA005` included, so `TreatWarningsAsErrors` fails on them. `AnalysisMode=All` alone does not do this: it raises only the .NET SDK's own `CA` rules. The blanket entry does not turn on a rule that is off by default: `TIMEA006` stays off until a `dotnet_diagnostic.TIMEA006.severity` entry turns it on. An entry for one rule (`dotnet_diagnostic.<ID>.severity`) or for its category (`dotnet_analyzer_diagnostic.category-<Category>.severity`) takes precedence over the blanket one, so these entries keep the three informational in that setup:
 
 ```ini
 dotnet_diagnostic.TIMEA001.severity = suggestion
@@ -758,18 +761,21 @@ await Assert.That(() => service.ProcessAsync(cancellationToken))
     .And.WithinTimeBudget(TimeSpan.FromMilliseconds(500));
 ```
 
-When the timed part is several statements, use a local function (or another named delegate) the same way:
+When the timed part is several statements, use a local function (or another named delegate) the same way, and bound a wait in it, as [Cross-cutting timing budget](#cross-cutting-timing-budget) explains: the budget does not end a wait that never completes.
 
 ```csharp
+var budget = TimeSpan.FromMilliseconds(maxTotalMs);
+
 async Task PublishAllAndAwaitDeliveryAsync()
 {
     await bus.PublishAllAsync(cancellationToken);
-    await delivery.WaitUntilDrainedAsync(cancellationToken);
+    // WithinTimeBudget does not end a wait that never completes: bound it.
+    await delivery.WaitUntilDrainedAsync(cancellationToken).WaitAsync(budget, cancellationToken);
 }
 
 await Assert.That(PublishAllAndAwaitDeliveryAsync)
     .ThrowsNothing()
-    .And.WithinTimeBudget(TimeSpan.FromMilliseconds(maxTotalMs));
+    .And.WithinTimeBudget(budget);
 ```
 
 For a lower bound ("it waits 5 s before it retries"), assert what the code scheduled on a fake clock, such as `HasTimerScheduled(TimeSpan.FromSeconds(5))`. The rule is information, not a warning, because a budget measures real time too.
