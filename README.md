@@ -209,7 +209,7 @@ await Assert.That(asyncOp)
     .And.WithinTimeBudget(TimeSpan.FromMilliseconds(500));
 ```
 
-When the timed work is several statements, not one expression, pass a local function or other delegate as the `Assert.That` source so the budget covers the whole block. Bound a wait in the block as well: the budget is checked after the block completes, so it does not end a wait that never completes. With the bound, a delivery that never drains makes `WaitAsync` throw a `TimeoutException` after `budget`, and `ThrowsNothing` reports it; without it, the test waits until its token is canceled:
+When the timed work is several statements, not one expression, put them in a local function (or another delegate) and pass a lambda that calls it as the `Assert.That` source, so the budget covers the whole block. Bound that call as well: the budget is checked after the block completes, so it does not end a wait that never completes. With `WaitAsync` around the whole block, any step that never completes, the publish or the drain, makes it throw a `TimeoutException` after `budget`, and `ThrowsNothing` reports it; without it, the test waits until its token is canceled:
 
 ```csharp
 var budget = TimeSpan.FromMilliseconds(maxTotalMs);
@@ -217,11 +217,11 @@ var budget = TimeSpan.FromMilliseconds(maxTotalMs);
 async Task PublishAllAndAwaitDeliveryAsync()
 {
     await bus.PublishAllAsync(cancellationToken);
-    // WithinTimeBudget does not end a wait that never completes: bound it.
-    await delivery.WaitUntilDrainedAsync(cancellationToken).WaitAsync(budget, cancellationToken);
+    await delivery.WaitUntilDrainedAsync(cancellationToken);
 }
 
-await Assert.That(PublishAllAndAwaitDeliveryAsync)
+// WithinTimeBudget does not end a wait that never completes: bound the whole block.
+await Assert.That(() => PublishAllAndAwaitDeliveryAsync().WaitAsync(budget, cancellationToken))
     .ThrowsNothing()
     .And.WithinTimeBudget(budget);
 ```
@@ -761,7 +761,7 @@ await Assert.That(() => service.ProcessAsync(cancellationToken))
     .And.WithinTimeBudget(TimeSpan.FromMilliseconds(500));
 ```
 
-When the timed part is several statements, use a local function (or another named delegate) the same way, and bound a wait in it, as [Cross-cutting timing budget](#cross-cutting-timing-budget) explains: the budget does not end a wait that never completes.
+When the timed part is several statements, put them in a local function (or another named delegate) and time a call to it the same way. Bound the whole call, as [Cross-cutting timing budget](#cross-cutting-timing-budget) explains: the budget does not end a wait that never completes, in any step of the block.
 
 ```csharp
 var budget = TimeSpan.FromMilliseconds(maxTotalMs);
@@ -769,11 +769,11 @@ var budget = TimeSpan.FromMilliseconds(maxTotalMs);
 async Task PublishAllAndAwaitDeliveryAsync()
 {
     await bus.PublishAllAsync(cancellationToken);
-    // WithinTimeBudget does not end a wait that never completes: bound it.
-    await delivery.WaitUntilDrainedAsync(cancellationToken).WaitAsync(budget, cancellationToken);
+    await delivery.WaitUntilDrainedAsync(cancellationToken);
 }
 
-await Assert.That(PublishAllAndAwaitDeliveryAsync)
+// WithinTimeBudget does not end a wait that never completes: bound the whole block.
+await Assert.That(() => PublishAllAndAwaitDeliveryAsync().WaitAsync(budget, cancellationToken))
     .ThrowsNothing()
     .And.WithinTimeBudget(budget);
 ```
