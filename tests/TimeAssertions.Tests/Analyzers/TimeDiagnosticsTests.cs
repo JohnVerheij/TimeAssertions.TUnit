@@ -110,4 +110,25 @@ internal sealed class TimeDiagnosticsTests
 
         return directory.FullName;
     }
+
+    /// <summary>A type the compilation does not reference matches nothing, also not another missing symbol.</summary>
+    [Test]
+    public async Task TimeSymbols_Is_NullMatchesNothing(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var compilation = CSharpCompilation.Create(
+            "Types",
+            [CSharpSyntaxTree.ParseText("public class A { } public class B { }", cancellationToken: cancellationToken)]);
+        var a = compilation.GetTypeByMetadataName("A");
+        var b = compilation.GetTypeByMetadataName("B");
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(TimeSymbols.Is(a, a)).IsTrue();
+            await Assert.That(TimeSymbols.Is(a, b)).IsFalse();
+            await Assert.That(TimeSymbols.Is(a, expected: null)).IsFalse();
+            await Assert.That(TimeSymbols.Is(symbol: null, a)).IsFalse();
+            await Assert.That(TimeSymbols.Is(symbol: null, expected: null)).IsFalse();
+        }
+    }
 }
