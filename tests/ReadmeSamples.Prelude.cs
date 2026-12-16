@@ -61,6 +61,23 @@ public sealed class HeartbeatService : ExpirationService
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
+/// <summary>The reader's message bus (the <c>WaitsFor</c> and timing-budget samples).</summary>
+public sealed class MessageBus
+{
+    /// <summary>Whether the bus is connected.</summary>
+    public bool IsConnected { get; set; }
+
+    /// <summary>Publishes all pending messages.</summary>
+    public Task PublishAllAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}
+
+/// <summary>Tracks delivery until the outbox drains (the timing-budget samples).</summary>
+public sealed class DeliveryTracker
+{
+    /// <summary>Waits until delivery has drained.</summary>
+    public Task WaitUntilDrainedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}
+
 /// <summary>The reader's client that reconnects with a backoff (the backoff samples).</summary>
 public sealed class ReconnectingClient(TimeProvider timeProvider)
 {
@@ -122,6 +139,15 @@ public partial class Prelude
 
     /// <summary>A reconnecting client.</summary>
     protected ReconnectingClient client = new(TimeProvider.System);
+
+    /// <summary>A message bus.</summary>
+    protected MessageBus bus = new();
+
+    /// <summary>Delivery tracking for publishes.</summary>
+    protected DeliveryTracker delivery = new();
+
+    /// <summary>A timing-budget upper bound in milliseconds.</summary>
+    protected int maxTotalMs = 500;
 
     /// <summary>A step of fake time.</summary>
     protected TimeSpan step = TimeSpan.FromSeconds(30);
