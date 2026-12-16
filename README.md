@@ -211,22 +211,23 @@ await Assert.That(asyncOp)
 
 When the timed work is several statements, not one expression, put them in a local function (or another delegate) and pass a lambda that calls it as the `Assert.That` source, so the budget covers the whole block.
 
-The budget is checked after the block completes, so it does not end a step that hangs. Give the block a limit of its own for that, well above the budget: a slow run then still completes, and its failure says by how much it overran. The limit below cancels the token the steps get, and `WaitAsync` stops waiting for a step that ignores it (the step itself keeps running). `ThrowsNothing` then reports the cancellation. A step that blocks its thread is not ended.
+The budget is checked after the block completes, so it does not end the wait for a step that hangs. Give the block a limit of its own for that, well above the budget: a slow run then still completes, and its failure says by how much it overran. The limit below cancels the token the steps get, and `WaitAsync` stops waiting for a step that ignores it (the step itself keeps running). `ThrowsNothing` then reports the cancellation. A step that blocks its thread is not ended.
 
 ```csharp
 var budget = TimeSpan.FromMilliseconds(maxTotalMs);
 
-// Ends a step that hangs; well above the budget, so a slow run still reports its duration.
+// Stops the wait for a step that hangs; well above the budget, so a slow run still reports its duration.
 using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 limit.CancelAfter(budget * 10);
+var limitToken = limit.Token;
 
 async Task PublishAllAndAwaitDeliveryAsync()
 {
-    await bus.PublishAllAsync(limit.Token);
-    await delivery.WaitUntilDrainedAsync(limit.Token);
+    await bus.PublishAllAsync(limitToken);
+    await delivery.WaitUntilDrainedAsync(limitToken);
 }
 
-await Assert.That(() => PublishAllAndAwaitDeliveryAsync().WaitAsync(limit.Token))
+await Assert.That(() => PublishAllAndAwaitDeliveryAsync().WaitAsync(limitToken))
     .ThrowsNothing()
     .And.WithinTimeBudget(budget);
 ```
@@ -766,7 +767,7 @@ await Assert.That(() => service.ProcessAsync(cancellationToken))
     .And.WithinTimeBudget(TimeSpan.FromMilliseconds(500));
 ```
 
-When the timed part is several statements, put them in a local function (or another named delegate) and time a call to it the same way, with a limit that ends a step that hangs: see [Cross-cutting timing budget](#cross-cutting-timing-budget).
+When the timed part is several statements, put them in a local function (or another named delegate) and time a call to it the same way, with a limit on the wait for a step that hangs: see [Cross-cutting timing budget](#cross-cutting-timing-budget).
 
 For a lower bound ("it waits 5 s before it retries"), assert what the code scheduled on a fake clock, such as `HasTimerScheduled(TimeSpan.FromSeconds(5))`. The rule is information, not a warning, because a budget measures real time too.
 
