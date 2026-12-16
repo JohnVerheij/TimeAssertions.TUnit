@@ -129,7 +129,8 @@ internal sealed class TimeSymbols
     /// <param name="symbol">The symbol to test.</param>
     /// <param name="expected">The expected symbol; <see langword="null"/> matches nothing.</param>
     /// <returns>Whether they are equal.</returns>
-    public static bool Is(ISymbol? symbol, ISymbol? expected) => SymbolEqualityComparer.Default.Equals(symbol, expected);
+    public static bool Is(ISymbol? symbol, ISymbol? expected)
+        => expected is not null && SymbolEqualityComparer.Default.Equals(symbol, expected);
 
     /// <summary>Skips the conversions around an operation.</summary>
     /// <param name="operation">The operation.</param>
