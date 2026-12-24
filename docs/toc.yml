@@ -1,7 +1,7 @@
 - name: Home
   href: index.md
 - name: API
-  href: api/TimeAssertions.html
+  href: api/TimeAssertions.yml
 - name: CHANGELOG
   href: changelog.md
 - name: Conventions
