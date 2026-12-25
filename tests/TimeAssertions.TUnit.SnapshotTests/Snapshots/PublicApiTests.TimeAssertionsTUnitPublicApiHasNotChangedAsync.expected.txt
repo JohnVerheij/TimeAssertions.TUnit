@@ -33,6 +33,9 @@ namespace TUnit.Assertions.Extensions
         public static TUnit.Assertions.Extensions.ObservableTimeProvider_HasPendingTimerDueWithin_TimeSpan_TimeSpan_Assertion HasPendingTimerDueWithin<TActual>(this TUnit.Assertions.Core.IAssertionSource<TActual> source, System.TimeSpan min, System.TimeSpan max, [System.Runtime.CompilerServices.CallerArgumentExpression("min")] string? minExpression = null, [System.Runtime.CompilerServices.CallerArgumentExpression("max")] string? maxExpression = null)
             where TActual : TimeAssertions.ObservableTimeProvider { }
         [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2091", Justification="Generic type parameter is only used for property access, not instantiation")]
+        public static TUnit.Assertions.Extensions.ObservableTimeProvider_HasTimerDueIn_TimeSpan_Int_Assertion HasTimerDueIn<TActual>(this TUnit.Assertions.Core.IAssertionSource<TActual> source, System.TimeSpan remaining, int atLeast = 1, [System.Runtime.CompilerServices.CallerArgumentExpression("remaining")] string? remainingExpression = null, [System.Runtime.CompilerServices.CallerArgumentExpression("atLeast")] string? atLeastExpression = null)
+            where TActual : TimeAssertions.ObservableTimeProvider { }
+        [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2091", Justification="Generic type parameter is only used for property access, not instantiation")]
         public static TUnit.Assertions.Extensions.ObservableTimeProvider_HasTimerFiredAtLeast_Int_Assertion HasTimerFiredAtLeast<TActual>(this TUnit.Assertions.Core.IAssertionSource<TActual> source, int count, [System.Runtime.CompilerServices.CallerArgumentExpression("count")] string? countExpression = null)
             where TActual : TimeAssertions.ObservableTimeProvider { }
         [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2091", Justification="Generic type parameter is only used for property access, not instantiation")]
@@ -211,6 +214,12 @@ namespace TUnit.Assertions.Extensions
         protected override System.Threading.Tasks.Task<TUnit.Assertions.Core.AssertionResult> CheckAsync(TUnit.Assertions.Core.EvaluationMetadata<TimeAssertions.ObservableTimeProvider> metadata) { }
         protected override string GetExpectation() { }
     }
+    public sealed class ObservableTimeProvider_HasTimerDueIn_TimeSpan_Int_Assertion : TUnit.Assertions.Core.Assertion<TimeAssertions.ObservableTimeProvider>
+    {
+        public ObservableTimeProvider_HasTimerDueIn_TimeSpan_Int_Assertion(TUnit.Assertions.Core.AssertionContext<TimeAssertions.ObservableTimeProvider> context, System.TimeSpan remaining, int atLeast) { }
+        protected override System.Threading.Tasks.Task<TUnit.Assertions.Core.AssertionResult> CheckAsync(TUnit.Assertions.Core.EvaluationMetadata<TimeAssertions.ObservableTimeProvider> metadata) { }
+        protected override string GetExpectation() { }
+    }
     public sealed class ObservableTimeProvider_HasTimerFiredAtLeast_Int_Assertion : TUnit.Assertions.Core.Assertion<TimeAssertions.ObservableTimeProvider>
     {
         public ObservableTimeProvider_HasTimerFiredAtLeast_Int_Assertion(TUnit.Assertions.Core.AssertionContext<TimeAssertions.ObservableTimeProvider> context, int count) { }
@@ -267,6 +276,8 @@ namespace TimeAssertions.TUnit
         public static TUnit.Assertions.Core.AssertionResult HasNoTimerScheduled(this TimeAssertions.ObservableTimeProvider value) { }
         [TUnit.Assertions.Attributes.GenerateAssertion(ExpectationMessage="to have the next timer due within [{min}, {max}]", InlineMethodBody=false)]
         public static TUnit.Assertions.Core.AssertionResult HasPendingTimerDueWithin(this TimeAssertions.ObservableTimeProvider value, System.TimeSpan min, System.TimeSpan max) { }
+        [TUnit.Assertions.Attributes.GenerateAssertion(ExpectationMessage="to have at least {atLeast} active timer(s) due in {remaining}", InlineMethodBody=false)]
+        public static TUnit.Assertions.Core.AssertionResult HasTimerDueIn(this TimeAssertions.ObservableTimeProvider value, System.TimeSpan remaining, int atLeast = 1) { }
         [TUnit.Assertions.Attributes.GenerateAssertion(ExpectationMessage="to have fired timer callbacks at least {count} time(s)", InlineMethodBody=false)]
         public static TUnit.Assertions.Core.AssertionResult HasTimerFiredAtLeast(this TimeAssertions.ObservableTimeProvider value, int count) { }
         [TUnit.Assertions.Attributes.GenerateAssertion(ExpectationMessage="to have fired timer callbacks {expected} time(s)", InlineMethodBody=false)]

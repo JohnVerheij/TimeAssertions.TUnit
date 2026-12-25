@@ -151,7 +151,7 @@ internal sealed class ActiveTimerAssertionsTests
             await Assert.That(time).HasNextTimerDueApproximately(TimeSpan.MinValue, tolerance: TimeSpan.MaxValue);
         }).Throws<AssertionException>();
 
-        await Assert.That(exception!.Message).Contains("but it was due in 1.0s");
+        await Assert.That(exception!.Message).Contains("but its due time was 1.0s");
     }
 
     /// <summary>The smallest enabled due time is the one inspected when several timers are pending.</summary>
@@ -179,7 +179,7 @@ internal sealed class ActiveTimerAssertionsTests
             await Assert.That(time).HasNextTimerDueApproximately(TimeSpan.FromSeconds(2), tolerance: TimeSpan.FromMilliseconds(100));
         }).Throws<AssertionException>();
 
-        await Assert.That(exception!.Message).Contains("but it was due in 2.4s, off by 400ms");
+        await Assert.That(exception!.Message).Contains("but its due time was 2.4s, off by 400ms");
         await Assert.That(exception.Message).Contains("(expected=2000ms, tolerance=100ms, actual=2400ms, delta=400ms)");
     }
 
@@ -270,7 +270,7 @@ internal sealed class ActiveTimerAssertionsTests
             await Assert.That(time).HasPendingTimerDueWithin(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(4));
         }).Throws<AssertionException>();
 
-        await Assert.That(exception!.Message).Contains("but it was due in 5.0s");
+        await Assert.That(exception!.Message).Contains("but its due time was 5.0s");
         await Assert.That(exception.Message).Contains("(min=1000ms, max=4000ms, actual=5000ms)");
     }
 

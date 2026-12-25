@@ -14,7 +14,9 @@ namespace TimeAssertions;
 /// <remarks>
 /// The failure texts describe only what was found: the assertion states what was expected (TUnit prints it as
 /// <c>Expected …</c>, then the text as <c>but …</c>). Each text ends with a grep-friendly trailer and, where timers
-/// are involved, the timers' schedules, introduced by a colon only when at least one timer follows.
+/// are involved, the timers' schedules, introduced by a colon only when at least one timer follows. A schedule shows its
+/// times in full (<see cref="FormatDurationExact"/>), because the assertions compare them exactly, and the time left on
+/// the timer when that was measured and differs from its due time: <c>[dueTime=10.0s, remaining=7.0s, period=one-shot]</c>.
 /// </remarks>
 public static class TimeRenderingHelpers
 {
@@ -57,6 +59,34 @@ public static class TimeRenderingHelpers
         var minutes = duration.Ticks / TimeSpan.TicksPerMinute;
         var remainingSeconds = duration.Seconds;
         return string.Create(CultureInfo.InvariantCulture, $"{minutes}:{remainingSeconds:D2}");
+    }
+
+    /// <summary>
+    /// Formats a <see cref="TimeSpan"/> as <see cref="FormatDuration"/> does, but with every digit it has:
+    /// <c>"4.321s"</c> where <see cref="FormatDuration"/> gives <c>"4.3s"</c>,
+    /// <c>"247.5ms"</c>, <c>"1:30.25"</c>. A duration that <see cref="FormatDuration"/> does not round reads the same in
+    /// both: <c>"30.0s"</c>, <c>"247ms"</c>, <c>"1:30"</c>.
+    /// </summary>
+    /// <param name="duration">The duration to format.</param>
+    /// <returns>A human-readable duration string in <see cref="CultureInfo.InvariantCulture"/>.</returns>
+    public static string FormatDurationExact(TimeSpan duration)
+    {
+        var sign = duration < TimeSpan.Zero ? "-" : string.Empty;
+        var minutes = Math.Abs(duration.Ticks / TimeSpan.TicksPerMinute);
+        var rest = TimeSpan.FromTicks(Math.Abs(duration.Ticks % TimeSpan.TicksPerMinute));
+        if (minutes > 0)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{sign}{minutes}:{rest.TotalSeconds:00.#######}");
+        }
+
+        if (rest >= TimeSpan.FromSeconds(1))
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{sign}{rest.TotalSeconds:0.0######}s");
+        }
+
+        return rest >= TimeSpan.FromMilliseconds(1)
+            ? string.Create(CultureInfo.InvariantCulture, $"{sign}{rest.TotalMilliseconds:0.####}ms")
+            : string.Create(CultureInfo.InvariantCulture, $"{sign}{rest.TotalMicroseconds:0.#}μs");
     }
 
     /// <summary>
@@ -307,7 +337,7 @@ public static class TimeRenderingHelpers
         var deltaMs = delta.TotalMilliseconds;
         return string.Create(
             CultureInfo.InvariantCulture,
-            $"it was due in {FormatDuration(actualValue)}, off by {FormatDuration(delta)} (expected={expectedMs:F0}ms, tolerance={toleranceMs:F0}ms, actual={actualMs:F0}ms, delta={deltaMs:F0}ms)");
+            $"its due time was {FormatDuration(actualValue)}, off by {FormatDuration(delta)} (expected={expectedMs:F0}ms, tolerance={toleranceMs:F0}ms, actual={actualMs:F0}ms, delta={deltaMs:F0}ms)");
     }
 
     /// <summary>
@@ -340,7 +370,7 @@ public static class TimeRenderingHelpers
         var actualMs = actualValue.TotalMilliseconds;
         return string.Create(
             CultureInfo.InvariantCulture,
-            $"it was due in {FormatDuration(actualValue)} (min={minMs:F0}ms, max={maxMs:F0}ms, actual={actualMs:F0}ms)");
+            $"its due time was {FormatDuration(actualValue)} (min={minMs:F0}ms, max={maxMs:F0}ms, actual={actualMs:F0}ms)");
     }
 
     /// <summary>
@@ -439,8 +469,7 @@ public static class TimeRenderingHelpers
     {
         foreach (var timer in Ordered(sb, timers))
         {
-            sb.AppendLine().Append(CultureInfo.InvariantCulture,
-                $"  [dueTime={FormatDueTime(timer)}, period={FormatPeriod(timer)}, fired={timer.TimesFired}]");
+            sb.AppendLine().Append(CultureInfo.InvariantCulture, $"  [{FormatSchedule(timer)}, fired={timer.TimesFired}]");
         }
     }
 
@@ -454,26 +483,26 @@ public static class TimeRenderingHelpers
     {
         foreach (var timer in Ordered(sb, timers))
         {
-            sb.AppendLine().Append(CultureInfo.InvariantCulture,
-                $"  [dueTime={FormatDueTime(timer)}, period={FormatPeriod(timer)}]");
+            sb.AppendLine().Append(CultureInfo.InvariantCulture, $"  [{FormatSchedule(timer)}]");
         }
     }
 
     /// <summary>
-    /// Sorts <paramref name="timers"/> by due time, then period, then fire count, and appends the colon that introduces them to
-    /// <paramref name="sb"/> when there is at least one.
+    /// Sorts <paramref name="timers"/> by due time, then period, then fire count, then time left, and appends the colon that
+    /// introduces them to <paramref name="sb"/> when there is at least one.
     /// </summary>
     /// <param name="sb">The target builder.</param>
     /// <param name="timers">The timers to render.</param>
     /// <returns>The timers in rendering order.</returns>
     private static List<ActiveTimerInfo> Ordered(StringBuilder sb, IReadOnlyList<ActiveTimerInfo> timers)
     {
-        // OrderBy is stable, and the fire count breaks a tie of schedule, so the order does not depend on the
-        // order the provider happened to list the timers in (List.Sort is unstable).
+        // OrderBy is stable, and the fire count and the time left break a tie of schedule, so the order does not depend
+        // on the order the provider happened to list the timers in (List.Sort is unstable).
         var ordered = timers
             .OrderBy(static timer => timer.DueTime)
             .ThenBy(static timer => timer.Period)
             .ThenBy(static timer => timer.TimesFired)
+            .ThenBy(static timer => timer.RemainingTime)
             .ToList();
 
         if (ordered.Count > 0)
@@ -509,11 +538,23 @@ public static class TimeRenderingHelpers
                 .Replace("\r", "\\r", StringComparison.Ordinal)
                 .Replace("\n", "\\n", StringComparison.Ordinal);
 
+    /// <summary>Renders a timer's schedule: its due time, the time left when that is known and differs from the due time,
+    /// and its period.</summary>
+    /// <param name="timer">The timer.</param>
+    /// <returns>The schedule text, without brackets.</returns>
+    private static string FormatSchedule(ActiveTimerInfo timer)
+    {
+        var remaining = timer.RemainingTime is { } left && left != timer.DueTime
+            ? ", remaining=" + FormatDurationExact(left)
+            : string.Empty;
+        return $"dueTime={FormatDueTime(timer)}{remaining}, period={FormatPeriod(timer)}";
+    }
+
     /// <summary>Renders a timer's due time; <see cref="Timeout.InfiniteTimeSpan"/> (disabled) as <c>infinite</c>.</summary>
     /// <param name="timer">The timer.</param>
     /// <returns>The due time text.</returns>
     private static string FormatDueTime(ActiveTimerInfo timer) =>
-        timer.DueTime == Timeout.InfiniteTimeSpan ? "infinite" : FormatDuration(timer.DueTime);
+        timer.DueTime == Timeout.InfiniteTimeSpan ? "infinite" : FormatDurationExact(timer.DueTime);
 
     /// <summary>Renders a timer's period. A non-periodic timer (period <see cref="Timeout.InfiniteTimeSpan"/> or
     /// <see cref="TimeSpan.Zero"/>, per the <see cref="TimeProvider.CreateTimer"/> contract) renders as
@@ -521,5 +562,5 @@ public static class TimeRenderingHelpers
     /// <param name="timer">The timer.</param>
     /// <returns>The period text.</returns>
     private static string FormatPeriod(ActiveTimerInfo timer) =>
-        timer.Period == Timeout.InfiniteTimeSpan || timer.Period == TimeSpan.Zero ? "one-shot" : FormatDuration(timer.Period);
+        timer.Period == Timeout.InfiniteTimeSpan || timer.Period == TimeSpan.Zero ? "one-shot" : FormatDurationExact(timer.Period);
 }

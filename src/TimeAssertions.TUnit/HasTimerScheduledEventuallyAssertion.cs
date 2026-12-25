@@ -172,6 +172,6 @@ public sealed class HasTimerScheduledEventuallyAssertion : Assertion<ObservableT
     {
         return string.Create(
             CultureInfo.InvariantCulture,
-            $"at least {_atLeast} active timer(s) scheduled at {TimeRenderingHelpers.FormatDuration(_dueTime)}{_within}");
+            $"at least {_atLeast} active timer(s) scheduled at {TimeRenderingHelpers.FormatDurationExact(_dueTime)}{_within}");
     }
 }

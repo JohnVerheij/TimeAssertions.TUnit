@@ -118,6 +118,7 @@ internal sealed class ConsumerSurfaceSmokeTests
         await time.AdvanceAndSettleAsync(TimeSpan.FromSeconds(1), ct);
         await Assert.That(Volatile.Read(ref beats)).IsEqualTo(1);
         await Assert.That(time).HasTimerScheduled(TimeSpan.FromSeconds(1));
+        await Assert.That(time).HasTimerDueIn(TimeSpan.FromSeconds(1));
         await Assert.That(time).HasTimerFiredCount(1);
 
         await stop.CancelAsync();

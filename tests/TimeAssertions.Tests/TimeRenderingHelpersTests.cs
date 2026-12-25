@@ -468,7 +468,7 @@ internal sealed class TimeRenderingHelpersTests
             tolerance: TimeSpan.FromMilliseconds(100));
 
         await Assert.That(formatted).IsEqualTo(
-            "it was due in 2.4s, off by 400ms (expected=2000ms, tolerance=100ms, actual=2400ms, delta=400ms)");
+            "its due time was 2.4s, off by 400ms (expected=2000ms, tolerance=100ms, actual=2400ms, delta=400ms)");
     }
 
     /// <summary>When no enabled timer is pending the message reads <c>actual=none</c> rather than
@@ -508,7 +508,7 @@ internal sealed class TimeRenderingHelpersTests
             min: TimeSpan.FromMilliseconds(1000),
             max: TimeSpan.FromMilliseconds(4000));
 
-        await Assert.That(formatted).IsEqualTo("it was due in 5.0s (min=1000ms, max=4000ms, actual=5000ms)");
+        await Assert.That(formatted).IsEqualTo("its due time was 5.0s (min=1000ms, max=4000ms, actual=5000ms)");
     }
 
     /// <summary>When no enabled timer is pending the range message reads <c>actual=none</c>.</summary>
@@ -747,5 +747,63 @@ internal sealed class TimeRenderingHelpersTests
             "they fired 6 time(s) (expected=0, actual=6):",
             "  [dueTime=1.0s, period=one-shot, fired=1]",
             "  [dueTime=1.0s, period=one-shot, fired=5]"));
+    }
+
+    /// <summary>The exact form keeps every digit and reads as <see cref="TimeRenderingHelpers.FormatDuration"/> where that
+    /// does not round.</summary>
+    [Test]
+    [Arguments(0L, "0μs", true)]
+    [Arguments(1L, "0.1μs", false)]
+    [Arguments(1_230L, "123μs", true)]
+    [Arguments(9_999L, "999.9μs", false)]
+    [Arguments(10_000L, "1ms", true)]
+    [Arguments(2_475_000L, "247.5ms", false)]
+    [Arguments(9_999_999L, "999.9999ms", false)]
+    [Arguments(10_000_000L, "1.0s", true)]
+    [Arguments(43_210_000L, "4.321s", false)]
+    [Arguments(599_999_999L, "59.9999999s", false)]
+    [Arguments(600_000_000L, "1:00", true)]
+    [Arguments(902_500_000L, "1:30.25", false)]
+    [Arguments(36_000_000_000L, "60:00", true)]
+    [Arguments(36_000_000_001L, "60:00.0000001", false)]
+    [Arguments(-43_210_000L, "-4.321s", false)]
+    [Arguments(long.MaxValue, "15372286728:05.4775807", false)]
+    [Arguments(long.MinValue, "-15372286728:05.4775808", false)]
+    public async Task FormatDurationExact_KeepsEveryDigit(long ticks, string expected, bool sameAsRounded, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var duration = TimeSpan.FromTicks(ticks);
+
+        await Assert.That(TimeRenderingHelpers.FormatDurationExact(duration)).IsEqualTo(expected);
+        await Assert.That(string.Equals(TimeRenderingHelpers.FormatDuration(duration), expected, StringComparison.Ordinal))
+            .IsEqualTo(sameAsRounded);
+    }
+
+    /// <summary>A schedule shows the time left only when it is known and differs from the due time, and shows its times in
+    /// full, so due times that differ by a millisecond do not read the same.</summary>
+    [Test]
+    public async Task Schedules_ShowTheTimeLeftWhereItDiffers(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var due = TimeSpan.FromMilliseconds(4_321);
+        var active = new[]
+        {
+            new ActiveTimerInfo(due, Timeout.InfiniteTimeSpan) { RemainingTime = TimeSpan.FromSeconds(1.5) },
+            new ActiveTimerInfo(due, Timeout.InfiniteTimeSpan) { RemainingTime = due },
+            new ActiveTimerInfo(due, Timeout.InfiniteTimeSpan) { RemainingTime = TimeSpan.Zero },
+            new ActiveTimerInfo(due, Timeout.InfiniteTimeSpan),
+            new ActiveTimerInfo(TimeSpan.FromMilliseconds(4_320), TimeSpan.FromMilliseconds(1_250)) { TimesFired = 2 },
+        };
+
+        await Assert.That(TimeRenderingHelpers.FormatActiveTimerSurvivors(active)).IsEqualTo(Lines(
+            ":",
+            "  [dueTime=4.32s, period=1.25s]",
+            "  [dueTime=4.321s, period=one-shot]",
+            "  [dueTime=4.321s, remaining=0μs, period=one-shot]",
+            "  [dueTime=4.321s, remaining=1.5s, period=one-shot]",
+            "  [dueTime=4.321s, period=one-shot]"));
+        await Assert.That(TimeRenderingHelpers.FormatNoTimerFired(actual: 1, [active[0] with { TimesFired = 1 }])).IsEqualTo(Lines(
+            "1 fired (expected=0, actual=1):",
+            "  [dueTime=4.321s, remaining=1.5s, period=one-shot, fired=1]"));
     }
 }

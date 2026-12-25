@@ -78,6 +78,13 @@ public sealed class DeliveryTracker
     public Task WaitUntilDrainedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
+/// <summary>The reader's uploader with one time budget for all its calls (the time-left sample).</summary>
+public sealed class Uploader(TimeProvider timeProvider, TimeSpan budget)
+{
+    /// <summary>Connects and sends a file within the budget.</summary>
+    public Task UploadAsync(string file, CancellationToken cancellationToken) => Task.Delay(budget, timeProvider, cancellationToken);
+}
+
 /// <summary>The reader's client that reconnects with a backoff (the backoff samples).</summary>
 public sealed class ReconnectingClient(TimeProvider timeProvider)
 {
@@ -163,4 +170,7 @@ public partial class Prelude
 
     /// <summary>An HTTP client.</summary>
     protected HttpClient httpClient = new();
+
+    /// <summary>The path of a file the code under test sends.</summary>
+    protected string file = "report.csv";
 }

@@ -97,6 +97,59 @@ internal sealed class ScheduledTimerAssertionsTests
             .Throws<ArgumentOutOfRangeException>();
     }
 
+    // --- HasTimerDueIn ---
+
+    /// <summary>After an advance of 3 seconds, 7 of the 10 seconds are left: <c>HasTimerDueIn</c> finds what is left, and
+    /// <c>HasTimerScheduled</c> what the timer was set with.</summary>
+    [Test]
+    public async Task HasTimerDueIn_AfterAnAdvance_FindsWhatIsLeft(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var time = new ObservableFakeTimeProvider();
+        using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(10), time);
+        using var heartbeat = time.CreateTimer(static _ => { }, state: null, Heartbeat, Heartbeat);
+        await Assert.That(time).HasTimerDueIn(TimeSpan.FromSeconds(10));
+
+        time.Advance(TimeSpan.FromSeconds(3));
+
+        await Assert.That(time).HasTimerDueIn(TimeSpan.FromSeconds(7));
+        await Assert.That(time).HasTimerScheduled(TimeSpan.FromSeconds(10));
+        await Assert.That(async () => await Assert.That(time).HasTimerDueIn(TimeSpan.FromSeconds(10))).Throws<AssertionException>();
+        await Assert.That(async () => await Assert.That(time).HasTimerScheduled(TimeSpan.FromSeconds(7))).Throws<AssertionException>();
+    }
+
+    /// <summary>The <c>atLeast</c> form counts the timers that fire at the same moment, whenever each was set: 10 seconds set
+    /// 3 seconds ago and 7 seconds set now.</summary>
+    [Test]
+    public async Task HasTimerDueIn_AtLeast_CountsTimersDueAtTheSameMoment(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var time = new ObservableFakeTimeProvider();
+        using var first = time.CreateTimer(static _ => { }, state: null, TimeSpan.FromSeconds(10), Timeout.InfiniteTimeSpan);
+        time.Advance(TimeSpan.FromSeconds(3));
+        using var second = time.CreateTimer(static _ => { }, state: null, TimeSpan.FromSeconds(7), Timeout.InfiniteTimeSpan);
+
+        await Assert.That(time).HasTimerDueIn(TimeSpan.FromSeconds(7), atLeast: 2);
+        await Assert.That(async () => await Assert.That(time).HasTimerDueIn(TimeSpan.FromSeconds(7), atLeast: 3))
+            .Throws<AssertionException>();
+    }
+
+    /// <summary>A null provider, a negative or infinite time left, and a non-positive minimum are rejected.</summary>
+    [Test]
+    public async Task HasTimerDueIn_InvalidArguments_Throw(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var time = NewProvider();
+
+        await Assert.That(() => ActiveTimerAssertions.HasTimerDueIn(null!, PingInterval)).Throws<ArgumentNullException>();
+        await Assert.That(async () => await Assert.That(time).HasTimerDueIn(TimeSpan.FromSeconds(-1)))
+            .Throws<ArgumentOutOfRangeException>();
+        await Assert.That(async () => await Assert.That(time).HasTimerDueIn(Timeout.InfiniteTimeSpan))
+            .Throws<ArgumentOutOfRangeException>();
+        await Assert.That(async () => await Assert.That(time).HasTimerDueIn(PingInterval, atLeast: 0))
+            .Throws<ArgumentOutOfRangeException>();
+    }
+
     // --- HasNoTimerScheduled ---
 
     /// <summary>An undisposed but disabled timer is not scheduled: <c>HasNoTimerScheduled</c> passes where
