@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
 using TimeAssertions;
+using TUnit.Assertions.Enums;
 
 namespace TimeAssertions.Tests;
 
@@ -137,6 +138,26 @@ internal sealed class TimerRemainingTimeTests
 
         time.Advance(TenSeconds);
         await Assert.That(time.TimerFireCount).IsEqualTo(0);
+    }
+
+    /// <summary>The wrapped provider gets the times as they were given, so it is the one that accepts or rejects them, when a
+    /// timer is created as well as when it is changed.</summary>
+    [Test]
+    public async Task WrappedProvider_GetsTheTimesAsGiven(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var countsAsInfinite = TimeSpan.FromTicks(-15_000);
+        var withATick = TwoSeconds + TimeSpan.FromTicks(1);
+        var wrapped = new ManualTimeProvider();
+        var time = new ObservableTimeProvider(wrapped);
+
+        using var timer = time.CreateTimer(static _ => { }, state: null, countsAsInfinite, countsAsInfinite);
+        timer.Change(countsAsInfinite, withATick);
+        timer.Change(withATick, countsAsInfinite);
+
+        await Assert.That(wrapped.Schedules).IsEquivalentTo(
+            [(countsAsInfinite, countsAsInfinite), (countsAsInfinite, withATick), (withATick, countsAsInfinite)],
+            CollectionOrdering.Matching);
     }
 
     /// <summary>The times next to the ones that count as infinite: a due time above -1 ms fires at once, and one of -2 ms is
@@ -1334,7 +1355,7 @@ internal sealed class TimerRemainingTimeTests
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
             _fire = () => callback(state);
-            return new InertTimer(() => OnChange?.Invoke());
+            return new InertTimer((_, _) => OnChange?.Invoke());
         }
     }
 
@@ -1368,6 +1389,9 @@ internal sealed class TimerRemainingTimeTests
         /// <summary>Gets how often the clock was read.</summary>
         public int Reads { get; private set; }
 
+        /// <summary>Gets the due time and period of every timer that was created and of every change, as they arrived.</summary>
+        public List<(TimeSpan DueTime, TimeSpan Period)> Schedules { get; } = [];
+
         /// <inheritdoc/>
         public override long GetTimestamp()
         {
@@ -1389,18 +1413,19 @@ internal sealed class TimerRemainingTimeTests
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
             _fire = () => callback(state);
-            return new InertTimer(static () => { });
+            Schedules.Add((dueTime, period));
+            return new InertTimer((newDueTime, newPeriod) => Schedules.Add((newDueTime, newPeriod)));
         }
     }
 
     /// <summary>A timer that does nothing by itself.</summary>
-    /// <param name="onChange">Runs during a change.</param>
-    private sealed class InertTimer(Action onChange) : ITimer
+    /// <param name="onChange">Runs during a change, with the new due time and period.</param>
+    private sealed class InertTimer(Action<TimeSpan, TimeSpan> onChange) : ITimer
     {
         /// <inheritdoc/>
         public bool Change(TimeSpan dueTime, TimeSpan period)
         {
-            onChange();
+            onChange(dueTime, period);
             return true;
         }
 

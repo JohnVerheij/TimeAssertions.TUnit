@@ -391,7 +391,7 @@ var uploader = new Uploader(time, budget: TimeSpan.FromSeconds(10));   // one bu
 var uploading = uploader.UploadAsync(file, cancellationToken);         // waits for the connection
 time.Advance(TimeSpan.FromSeconds(3));
 
-await Assert.That(time).HasTimerDueIn(TimeSpan.FromSeconds(7));        // the same deadline, 7 s left
+await Assert.That(time).HasTimerDueIn(TimeSpan.FromSeconds(7));        // 7 s of the budget are left
 ```
 
 When the code sets a new timer for what is left, on another thread, wait for that timer with `HasTimerScheduledEventually(TimeSpan.FromSeconds(7), cancellationToken)`: a timer that was just set has its whole due time left.

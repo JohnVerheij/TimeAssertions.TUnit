@@ -586,7 +586,7 @@ public class ObservableTimeProvider : TimeProvider
             schedule = new TimerSchedule(dueTime, period, Clock?.Time);
         }
 
-        var tracked = new TrackedTimer(this, callback, state, schedule);
+        var tracked = new TrackedTimer(this, callback, state, dueTime, period, schedule);
         TaskCompletionSource? changed;
         lock (_lock)
         {
@@ -782,8 +782,10 @@ public class ObservableTimeProvider : TimeProvider
         /// <param name="owner">The provider that tracks the timer.</param>
         /// <param name="callback">The consumer's callback.</param>
         /// <param name="state">The callback's state.</param>
-        /// <param name="schedule">The schedule to create the timer with.</param>
-        public TrackedTimer(ObservableTimeProvider owner, TimerCallback callback, object? state, TimerSchedule schedule)
+        /// <param name="dueTime">The due time as the caller gave it, which the inner provider accepts or rejects.</param>
+        /// <param name="period">The period as the caller gave it.</param>
+        /// <param name="schedule">The schedule to list the timer with.</param>
+        public TrackedTimer(ObservableTimeProvider owner, TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period, TimerSchedule schedule)
         {
             _owner = owner;
             _callback = callback;
@@ -792,7 +794,7 @@ public class ObservableTimeProvider : TimeProvider
             // Create the inner timer last, once every field the fire path reads is set: an inner provider may
             // fire during creation (a FakeTimeProvider fires a timer that is due at once), so OnInnerFired can
             // run before the constructor completes.
-            _inner = owner._inner.CreateTimer(OnInnerFired, state, schedule.DueTime, schedule.Period);
+            _inner = owner._inner.CreateTimer(OnInnerFired, state, dueTime, period);
         }
 
         /// <summary>
