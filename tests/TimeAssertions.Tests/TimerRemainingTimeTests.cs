@@ -115,6 +115,46 @@ internal sealed class TimerRemainingTimeTests
         await Assert.That(time.MeasureActiveTimers().Select(static timer => timer.RemainingTime)).IsEquivalentTo(new TimeSpan?[] { null, null, null });
     }
 
+    /// <summary>A timer drops the part of a due time or a period below a millisecond, so -1.5 ms counts as
+    /// <see cref="Timeout.InfiniteTimeSpan"/>: it disables the timer, and none is pending.</summary>
+    [Test]
+    [Arguments(-10_000)]
+    [Arguments(-10_001)]
+    [Arguments(-19_999)]
+    public async Task TimeThatCountsAsInfinite_DisablesTheTimer(int ticks, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var infinite = TimeSpan.FromTicks(ticks);
+        var time = new ObservableFakeTimeProvider();
+        using var created = time.CreateTimer(static _ => { }, state: null, infinite, infinite);
+        using var changed = time.CreateTimer(static _ => { }, state: null, TwoSeconds, TwoSeconds);
+        changed.Change(infinite, infinite);
+
+        var disabled = new ActiveTimerInfo(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        await Assert.That(time.MeasureActiveTimers()).IsEquivalentTo([disabled, disabled]);
+        await Assert.That(time.NextTimerDueTime).IsNull();
+        await Assert.That(time.TimersArmedCount).IsEqualTo(1);
+
+        time.Advance(TenSeconds);
+        await Assert.That(time.TimerFireCount).IsEqualTo(0);
+    }
+
+    /// <summary>The times next to the ones that count as infinite: a due time above -1 ms fires at once, and one of -2 ms is
+    /// rejected, after which no timer is listed.</summary>
+    [Test]
+    public async Task TimeNextToInfinite_FiresAtOnceOrIsRejected(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var time = new ObservableFakeTimeProvider();
+
+        await Assert.That(() => time.CreateTimer(static _ => { }, state: null, TimeSpan.FromTicks(-20_000), TwoSeconds))
+            .ThrowsExactly<ArgumentOutOfRangeException>();
+        await Assert.That(time.ActiveTimers).IsEmpty();
+
+        using var timer = time.CreateTimer(static _ => { }, state: null, TimeSpan.FromTicks(-9_999), Timeout.InfiniteTimeSpan);
+        await Assert.That(time.TimerFireCount).IsEqualTo(1);
+    }
+
     /// <summary>A change counts from the moment it was made, also for a timer that is disabled or partly run down.</summary>
     [Test]
     public async Task Change_CountsFromTheChange(CancellationToken cancellationToken)

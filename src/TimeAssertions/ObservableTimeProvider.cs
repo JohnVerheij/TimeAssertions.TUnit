@@ -503,7 +503,8 @@ public class ObservableTimeProvider : TimeProvider
     /// <summary>
     /// Reads the fake clock that this provider moves. When it does not stand where the moves made through this provider left
     /// it, it was moved in another way (through <see cref="ObservableFakeTimeProvider.Fake"/>), and the time left on the
-    /// timers set before that is forgotten. Callers must not hold a lock, see <see cref="FakeClockPosition.Read"/>.
+    /// timers set before that is forgotten. Moves that together leave the clock where it was cannot be noticed: the fake's
+    /// timestamp goes back with it. Callers must not hold a lock, see <see cref="FakeClockPosition.Read"/>.
     /// </summary>
     /// <returns>The clock's time, or <see langword="null"/> when it cannot be read or this provider wraps a clock that others
     /// move.</returns>

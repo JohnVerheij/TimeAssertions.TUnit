@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The assertions that TUnit generates from a method** (all but the `…Eventually` and `WithinTimeBudget…` ones) lost the exception of a source that threw, such as a delegate that computes the value. The failure named only its type. It is now the inner exception of the failure, so the test output shows its message and stack trace.
 - **A timer that one thread changed or disabled just as another thread advanced an `ObservableFakeTimeProvider` to its due time** could be listed as fired (with its period as the due time, or as disabled), although it carried the new schedule. `AdvanceAndSettleAsync` and the other settle helpers could then wait for a next timer until their token was canceled. The lists, the assertions on them and the settle helpers now follow the change. One case is left: a new due time that is no longer than the advance, where nothing tells which of the two schedules fired.
+- **A timer that was disabled with a due time such as -1.5 ms** was listed as pending. .NET drops the part below a millisecond, so it counts as `Timeout.InfiniteTimeSpan`, and the lists and assertions now show the timer as disabled.
 
 ## [0.13.0] - 2026-12-09: advance when timers exist, repeated settles, the first analyzers
 

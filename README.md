@@ -396,7 +396,7 @@ await Assert.That(time).HasTimerDueIn(TimeSpan.FromSeconds(7));        // the sa
 
 When the code sets a new timer for what is left, on another thread, wait for that timer with `HasTimerScheduledEventually(TimeSpan.FromSeconds(7), cancellationToken)`: a timer that was just set has its whole due time left.
 
-An `ObservableFakeTimeProvider` knows the time left because it moves its clock itself. So advance it with its own members (`Advance`, `SetUtcNow`, `AdvanceAndSettleAsync` and the others). The time left is unknown while `Fake.AutoAdvanceAmount` is set. After a move through `Fake` it is unknown for every timer that was set before the provider next advances or measures its timers.
+An `ObservableFakeTimeProvider` knows the time left because it moves its clock itself. So advance it with its own members (`Advance`, `SetUtcNow`, `AdvanceAndSettleAsync` and the others). The time left is unknown while `Fake.AutoAdvanceAmount` is set. After a move through `Fake` it is unknown for every timer that was set before the provider next advances or measures its timers. Don't move the clock through `Fake` and back again: the provider can't notice that, and the time left is then wrong.
 
 `HasTimerDueIn` and `MeasureActiveTimers()` read the clock, and a fake clock that is read fires the timers that are due, on the thread that reads it. Use them where the test moves the clock, between two advances, and not in the condition of `WaitUntilAsync` or while another thread may be advancing: that advance can then return before its timers have fired. `ActiveTimers`, `NextTimerDueTime` and the other timer assertions do not read the clock.
 

@@ -48,7 +48,8 @@ public readonly record struct ActiveTimerInfo(TimeSpan DueTime, TimeSpan Period)
     /// On an <see cref="ObservableFakeTimeProvider"/> it is <see langword="null"/> while <c>AutoAdvanceAmount</c> is set, since
     /// a read would then move the clock. A single timer can have none until it is set again: when the clock moved while the
     /// timer was being set, when another thread than the one that advanced the clock fired a periodic timer, and when the
-    /// clock was moved through <see cref="ObservableFakeTimeProvider.Fake"/>.
+    /// clock was moved through <see cref="ObservableFakeTimeProvider.Fake"/>. The provider cannot notice moves through it
+    /// that together leave the clock where it was, and the value is then wrong.
     /// </para>
     /// <para>
     /// A callback that moves the clock makes a <c>FakeTimeProvider</c> count its timer's next period from the time the callback

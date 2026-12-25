@@ -26,24 +26,24 @@ internal sealed class TimerSchedule(TimeSpan dueTime, TimeSpan period, ClockTime
     private long? _earliest = setAt?.Earliest + dueTime.Ticks;
 
     /// <summary>When the timer is due next, or <see langword="null"/> when it is disabled or that is unknown.</summary>
-    private long? _dueAt = dueTime == Timeout.InfiniteTimeSpan ? null : setAt?.Exact + dueTime.Ticks;
+    private long? _dueAt = AsTaken(dueTime) == Timeout.InfiniteTimeSpan ? null : setAt?.Exact + dueTime.Ticks;
 
     /// <summary>When the timer fired last, or <see langword="null"/> when it did not, or when nothing tells from which time the
     /// fake clock counts the next period.</summary>
     private long? _firedAt;
 
     /// <summary>Gets whether the schedule was given to a timer to make it fire, rather than to disable it.</summary>
-    public bool Arms { get; } = dueTime != Timeout.InfiniteTimeSpan;
+    public bool Arms { get; } = AsTaken(dueTime) != Timeout.InfiniteTimeSpan;
 
     /// <summary>Gets the due time: the one that was set and, once the timer has fired, the period of a periodic timer or
     /// <see cref="Timeout.InfiniteTimeSpan"/> for a one-shot timer, which is then disabled.</summary>
-    public TimeSpan DueTime { get; private set; } = dueTime;
+    public TimeSpan DueTime { get; private set; } = AsTaken(dueTime);
 
     /// <summary>Gets whether the timer is due at some time: it has a due time and, when it is a one-shot timer, has not fired.</summary>
     public bool IsPending => DueTime != Timeout.InfiniteTimeSpan;
 
     /// <summary>Gets the period.</summary>
-    public TimeSpan Period { get; } = period;
+    public TimeSpan Period { get; } = AsTaken(period);
 
     /// <summary>Gets whether the schedule makes the timer keep firing. Per the
     /// <see cref="TimeProvider.CreateTimer(TimerCallback, object?, TimeSpan, TimeSpan)"/> contract, a period of either
@@ -127,4 +127,11 @@ internal sealed class TimerSchedule(TimeSpan dueTime, TimeSpan period, ClockTime
     /// <returns>The time left: zero when the timer is due and has yet to fire. <see langword="null"/> when it is not known, or
     /// the timer is disabled.</returns>
     public TimeSpan? Remaining(long? now) => _dueAt - now is { } left ? TimeSpan.FromTicks(Math.Max(0, left)) : null;
+
+    /// <summary>Gets a due time or a period as a timer takes it when it tells whether that is infinite: it drops the part below
+    /// a millisecond, so -1.5 ms counts as <see cref="Timeout.InfiniteTimeSpan"/>.</summary>
+    /// <param name="time">The due time or the period.</param>
+    /// <returns><see cref="Timeout.InfiniteTimeSpan"/> when the timer takes it as that, otherwise the time itself.</returns>
+    private static TimeSpan AsTaken(TimeSpan time)
+        => time.Ticks / TimeSpan.TicksPerMillisecond == Timeout.Infinite ? Timeout.InfiniteTimeSpan : time;
 }
