@@ -148,7 +148,8 @@ public class ObservableTimeProvider : TimeProvider
     /// Gets a point-in-time snapshot of the still-active timers, each described by the schedule it
     /// currently carries. The returned list is a copy taken under the internal lock; later creations
     /// or disposals do not mutate it. Order is unspecified; the failure-message renderer sorts
-    /// deterministically.
+    /// deterministically. It does not read the clock, so it does not tell how much time is left on each timer:
+    /// <see cref="MeasureActiveTimers"/> does.
     /// </summary>
     public IReadOnlyList<ActiveTimerInfo> ActiveTimers
     {
@@ -159,7 +160,7 @@ public class ObservableTimeProvider : TimeProvider
                 var snapshot = new List<ActiveTimerInfo>(_activeTimers.Count);
                 foreach (var timer in _activeTimers)
                 {
-                    snapshot.Add(timer.ToInfo());
+                    snapshot.Add(timer.ToInfo(now: null));
                 }
 
                 return snapshot;
@@ -182,7 +183,8 @@ public class ObservableTimeProvider : TimeProvider
     /// time is the value supplied at <see cref="TimeProvider.CreateTimer(TimerCallback, object?, TimeSpan, TimeSpan)"/>,
     /// the most recent <see cref="ITimer.Change(TimeSpan, TimeSpan)"/>, or the timer's period once it
     /// has fired (a periodic timer re-arms at its period; a one-shot becomes disabled); it is
-    /// relative to the moment that schedule was set, not a remaining countdown.
+    /// relative to the moment that schedule was set, not a remaining countdown. For the time left, which an
+    /// advance shortens, call <see cref="MeasureActiveTimers"/>.
     /// </para>
     /// <para>
     /// The value is computed under the internal lock, so it is a consistent snapshot even while
@@ -470,6 +472,93 @@ public class ObservableTimeProvider : TimeProvider
         }
     }
 
+    // The members from here on are declared after the asynchronous methods, for the same reason as _pendingWaitCount.
+
+    /// <summary>Gets the position of the fake clock that this provider moves itself, or <see langword="null"/> when it wraps
+    /// a clock that others move. Guarded by the lock.</summary>
+    private protected FakeClockPosition? Clock { get; init; }
+
+    /// <summary>
+    /// Gets the active timers as <see cref="ActiveTimers"/> does, with the time left on each in
+    /// <see cref="ActiveTimerInfo.RemainingTime"/>: after an advance of 3 seconds, 7 seconds on a timer set to 10. The time
+    /// left is known on an <see cref="ObservableFakeTimeProvider"/>, and <see langword="null"/> on another provider.
+    /// </summary>
+    /// <returns>The active timers, in no particular order.</returns>
+    /// <remarks>
+    /// This reads the fake clock, and a <c>FakeTimeProvider</c> that is read fires the timers that are due, on the thread
+    /// that reads it. So call this where the test moves the clock, between two advances. Do not call it while another
+    /// thread may be advancing the clock, nor in the condition of <see cref="WaitUntilAsync"/>: that advance can then
+    /// return before its timers have fired. <see cref="ActiveTimers"/> has no such effect.
+    /// </remarks>
+    public IReadOnlyList<ActiveTimerInfo> MeasureActiveTimers()
+    {
+        var isKnown = ReadClock() is not null;
+        lock (_lock)
+        {
+            var now = Clock?.Time.Exact;
+            return [.. _activeTimers.Select(timer => timer.ToInfo(isKnown ? now : null))];
+        }
+    }
+
+    /// <summary>
+    /// Reads the fake clock that this provider moves. When it does not stand where the moves made through this provider left
+    /// it, it was moved in another way (through <see cref="ObservableFakeTimeProvider.Fake"/>), and the time left on the
+    /// timers set before that is forgotten. Moves that together leave the clock where it was cannot be noticed: the fake's
+    /// timestamp goes back with it. Callers must not hold a lock, see <see cref="FakeClockPosition.Read"/>.
+    /// </summary>
+    /// <returns>The clock's time, or <see langword="null"/> when it cannot be read or this provider wraps a clock that others
+    /// move.</returns>
+    private protected DateTimeOffset? ReadClock()
+    {
+        if (Clock is not { } clock)
+        {
+            return null;
+        }
+
+        ClockTime before;
+        lock (_lock)
+        {
+            before = clock.Time;
+        }
+
+        var read = clock.Read();
+        lock (_lock)
+        {
+            // The position can be checked when no move was on its way before the read and none has started since.
+            if (read is { Ticks: var now } && before.Exact is { } expected && clock.Time.Latest == expected && now != expected)
+            {
+                clock.Reset(now);
+                foreach (var timer in _activeTimers)
+                {
+                    timer.ForgetTimes();
+                }
+            }
+        }
+
+        return read;
+    }
+
+    /// <summary>Counts a move of the fake clock that the current thread is about to make.</summary>
+    /// <param name="clock">The clock's position, <see cref="Clock"/>.</param>
+    /// <param name="distance">The time by which the clock moves.</param>
+    private protected void OnClockMoving(FakeClockPosition clock, TimeSpan distance)
+    {
+        lock (_lock)
+        {
+            clock.StartMove(distance.Ticks);
+        }
+    }
+
+    /// <summary>Counts the current thread's move of the fake clock as made.</summary>
+    /// <param name="clock">The clock's position, <see cref="Clock"/>.</param>
+    private protected void OnClockMoved(FakeClockPosition clock)
+    {
+        lock (_lock)
+        {
+            clock.EndMove();
+        }
+    }
+
     /// <inheritdoc/>
     public sealed override DateTimeOffset GetUtcNow() => _inner.GetUtcNow();
 
@@ -491,16 +580,24 @@ public class ObservableTimeProvider : TimeProvider
         // runs; it creates its inner timer in its own constructor, keeping the inner reference
         // readonly (no two-phase init). The creation is counted and signaled only after that, so a
         // waiter woken by it can advance the inner clock and the timer fires.
-        var tracked = new TrackedTimer(this, callback, state, dueTime, period);
+        TimerSchedule schedule;
+        lock (_lock)
+        {
+            schedule = new TimerSchedule(dueTime, period, Clock?.Time);
+        }
+
+        var tracked = new TrackedTimer(this, callback, state, dueTime, period, schedule);
         TaskCompletionSource? changed;
         lock (_lock)
         {
+            schedule.Confirm(Clock?.Time);
             _activeTimers.Add(tracked);
             _timersCreatedCount++;
-            if (dueTime != Timeout.InfiniteTimeSpan)
+            if (schedule.Arms)
             {
                 _timersArmedByCreateCount++;
             }
+
             changed = TakeChangeSignal();
         }
 
@@ -521,12 +618,16 @@ public class ObservableTimeProvider : TimeProvider
     }
 
     /// <summary>Marks a schedule change of <paramref name="timer"/> as started, before the inner timer applies it.</summary>
-    /// <returns>The change's sequence number on <paramref name="timer"/>.</returns>
-    private long OnTimerChangeStarting(TrackedTimer timer, TimeSpan period)
+    /// <param name="timer">The timer that is changed.</param>
+    /// <param name="dueTime">The due time the change applies.</param>
+    /// <param name="period">The period the change applies.</param>
+    /// <returns>The change's sequence number on <paramref name="timer"/>, and the schedule the change gives it.</returns>
+    private (long Change, TimerSchedule Schedule) OnTimerChangeStarting(TrackedTimer timer, TimeSpan dueTime, TimeSpan period)
     {
         lock (_lock)
         {
-            return timer.BeginChange(period);
+            var schedule = new TimerSchedule(dueTime, period, Clock?.Time);
+            return (timer.BeginChange(schedule), schedule);
         }
     }
 
@@ -534,12 +635,18 @@ public class ObservableTimeProvider : TimeProvider
     /// Publishes the schedule of <paramref name="timer"/> once the inner timer carries it (or abandons the change
     /// when the inner timer rejected it) and signals the change.
     /// </summary>
-    private void OnTimerChangeEnded(TrackedTimer timer, long change, TimeSpan dueTime, TimeSpan period, bool applied)
+    /// <param name="timer">The changed timer.</param>
+    /// <param name="change">The change's number.</param>
+    /// <param name="schedule">The schedule the change gives the timer.</param>
+    /// <param name="applied">Whether the inner timer accepted the change.</param>
+    private void OnTimerChangeEnded(TrackedTimer timer, long change, TimerSchedule schedule, bool applied)
     {
         TaskCompletionSource? changed;
         lock (_lock)
         {
-            if (timer.EndChange(change, dueTime, period, applied))
+            var now = Clock?.Time;
+            schedule.Confirm(now);
+            if (timer.EndChange(change, schedule, applied, now?.Latest))
             {
                 _timersArmedByChangeCount++;
             }
@@ -550,14 +657,23 @@ public class ObservableTimeProvider : TimeProvider
         changed?.TrySetResult();
     }
 
-    /// <summary>Records one fire of <paramref name="timer"/> and signals it.</summary>
-    private void OnTimerFired(TrackedTimer timer)
+    /// <summary>
+    /// Records one fire of <paramref name="timer"/> and signals it. The clock is read only when its time decides which of two
+    /// schedules fired: an advance on another thread can return before this has recorded the fire, so it must be quick.
+    /// </summary>
+    /// <param name="timer">The timer that fired.</param>
+    /// <returns>The schedule that made the timer fire.</returns>
+    private TimerSchedule OnTimerFired(TrackedTimer timer)
     {
+        var isKnown = !timer.NeedsClockToFire || ReadClock() is not null;
         TaskCompletionSource? changed;
+        TimerSchedule schedule;
         lock (_lock)
         {
             _timerFireCount++;
-            if (!timer.RecordFire())
+            var (now, isMover) = TimeOfFire(isKnown);
+            schedule = timer.RecordFire(now, isMover);
+            if (!schedule.IsPeriodic)
             {
                 _oneShotFireCount++;
             }
@@ -566,6 +682,36 @@ public class ObservableTimeProvider : TimeProvider
         }
 
         changed?.TrySetResult();
+        return schedule;
+    }
+
+    /// <summary>Gets when a timer fires on the current thread. Callers must hold the lock.</summary>
+    /// <param name="isKnown">Whether the clock's time is known.</param>
+    /// <returns>The clock's time, or <see langword="null"/> when it is not known, and whether the current thread moved the
+    /// clock last.</returns>
+    private (ClockTime? Now, bool IsMover) TimeOfFire(bool isKnown)
+    {
+        if (Clock is not { } clock)
+        {
+            return (null, false);
+        }
+
+        // The clock fires timers once it has moved, so a move of this thread has been made.
+        clock.EndMove();
+        return (isKnown ? clock.Time : null, clock.IsMovedByCurrentThread);
+    }
+
+    /// <summary>
+    /// Corrects when a periodic timer is due if its callback moved the fake clock, from which the inner provider then
+    /// counts the next period. The due time stays the same, so nothing is signaled.
+    /// </summary>
+    /// <param name="schedule">The schedule that made the timer fire.</param>
+    private void OnTimerCallbackReturned(TimerSchedule schedule)
+    {
+        lock (_lock)
+        {
+            schedule.CallbackReturned(Clock?.Time.Exact);
+        }
     }
 
     /// <summary>
@@ -594,26 +740,31 @@ public class ObservableTimeProvider : TimeProvider
         private readonly ObservableTimeProvider _owner;
         private readonly TimerCallback _callback;
         private readonly ITimer _inner;
-        private TimeSpan _dueTime;
-        private TimeSpan _period;
+
+        /// <summary>The schedule the timer carries. Guarded by the owner's lock.</summary>
+        private TimerSchedule _schedule;
         private long _timesFired;
         private int _disposed;
 
         /// <summary>Changes started but not yet applied by the inner timer. Guarded by the owner's lock.</summary>
         private int _changesPending;
 
-        /// <summary>The period of the most recently started change. Guarded by the owner's lock.</summary>
-        private TimeSpan _pendingPeriod;
+        /// <summary>The schedule of the most recently started change. Guarded by the owner's lock.</summary>
+        private TimerSchedule? _pendingSchedule;
+
+        /// <summary>The schedule that a change replaced while its fire may be on its way: another thread that moved the clock may
+        /// have picked this timer to fire just before. <see langword="null"/> otherwise. Guarded by the owner's lock.</summary>
+        private TimerSchedule? _replacedSchedule;
+
+        /// <summary>The latest time the clock can have had when <see cref="_replacedSchedule"/> was replaced. Guarded by the
+        /// owner's lock.</summary>
+        private long? _replacedAt;
 
         /// <summary>The number of changes started, which numbers each change. Guarded by the owner's lock.</summary>
         private long _changesStarted;
 
         /// <summary>The number of the change whose schedule is published, or 0. Guarded by the owner's lock.</summary>
         private long _publishedChange;
-
-        /// <summary>The number of the change started last when the timer fired during a pending change, or 0.
-        /// Guarded by the owner's lock.</summary>
-        private long _changeFiredDuring;
 
         /// <summary>Applies the changes of this timer one at a time, in the order they are numbered. No consumer code
         /// runs under it: a callback fired during a change is deferred until the change is applied.</summary>
@@ -628,17 +779,17 @@ public class ObservableTimeProvider : TimeProvider
         private static List<(TrackedTimer Timer, object? State)>? t_deferredCallbacks;
 
         /// <summary>Records the schedule, then creates the inner timer through the owner's inner provider.</summary>
-        public TrackedTimer(
-            ObservableTimeProvider owner,
-            TimerCallback callback,
-            object? state,
-            TimeSpan dueTime,
-            TimeSpan period)
+        /// <param name="owner">The provider that tracks the timer.</param>
+        /// <param name="callback">The consumer's callback.</param>
+        /// <param name="state">The callback's state.</param>
+        /// <param name="dueTime">The due time as the caller gave it, which the inner provider accepts or rejects.</param>
+        /// <param name="period">The period as the caller gave it.</param>
+        /// <param name="schedule">The schedule to list the timer with.</param>
+        public TrackedTimer(ObservableTimeProvider owner, TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period, TimerSchedule schedule)
         {
             _owner = owner;
             _callback = callback;
-            _dueTime = dueTime;
-            _period = period;
+            _schedule = schedule;
 
             // Create the inner timer last, once every field the fire path reads is set: an inner provider may
             // fire during creation (a FakeTimeProvider fires a timer that is due at once), so OnInnerFired can
@@ -652,7 +803,7 @@ public class ObservableTimeProvider : TimeProvider
         /// </summary>
         private void OnInnerFired(object? state)
         {
-            _owner.OnTimerFired(this);
+            var schedule = _owner.OnTimerFired(this);
             if (t_changeDepth > 0)
             {
                 // Fired inside a Change on this thread: run the callback once the change is applied, outside the
@@ -662,6 +813,10 @@ public class ObservableTimeProvider : TimeProvider
             }
 
             _callback(state);
+            if (schedule.IsPeriodic)
+            {
+                _owner.OnTimerCallbackReturned(schedule);
+            }
         }
 
         /// <inheritdoc/>
@@ -705,7 +860,7 @@ public class ObservableTimeProvider : TimeProvider
             try
             {
                 EnterChange();
-                var change = _owner.OnTimerChangeStarting(this, period);
+                var (change, schedule) = _owner.OnTimerChangeStarting(this, dueTime, period);
                 var applied = false;
                 try
                 {
@@ -713,7 +868,7 @@ public class ObservableTimeProvider : TimeProvider
                 }
                 finally
                 {
-                    _owner.OnTimerChangeEnded(this, change, dueTime, period, applied);
+                    _owner.OnTimerChangeEnded(this, change, schedule, applied);
                     ExitChange();
                 }
 
@@ -789,30 +944,30 @@ public class ObservableTimeProvider : TimeProvider
         }
 
         /// <summary>Marks a change as started. Callers must hold the owner's lock.</summary>
-        /// <param name="period">The period the change applies.</param>
+        /// <param name="schedule">The schedule the change gives the timer.</param>
         /// <returns>The change's number: one more than the number of changes started before it.</returns>
-        public long BeginChange(TimeSpan period)
+        public long BeginChange(TimerSchedule schedule)
         {
             _changesPending++;
-            _pendingPeriod = period;
+            _pendingSchedule = schedule;
             return ++_changesStarted;
         }
 
         /// <summary>
-        /// Ends a change: publishes the schedule when the inner timer applied it, as already fired when the timer
-        /// fired while this change was the one started last. Changes can nest: a callback that a change fires may
+        /// Ends a change: publishes the schedule when the inner timer applied it, as already fired when it made the timer
+        /// fire during the change. Changes can nest: a callback that a change fires may
         /// change its own timer again, and the inner timer then carries the inner change, which starts later but
         /// ends first. So a change publishes only when no change started after it has published; an outer change
         /// that ends afterwards leaves the published schedule alone. Callers must hold the owner's lock.
         /// </summary>
         /// <param name="change">The change's number, from <see cref="BeginChange"/>.</param>
-        /// <param name="dueTime">The due time the change applies.</param>
-        /// <param name="period">The period the change applies.</param>
+        /// <param name="schedule">The schedule the change gives the timer.</param>
         /// <param name="applied">Whether the inner timer accepted the change.</param>
+        /// <param name="latest">The latest time the clock can have.</param>
         /// <returns>Whether the change armed the timer: it published a due time on a timer that was not pending (a
         /// fired one-shot, or one created or set disabled). Moving a pending timer, such as extending a deadline, is
         /// not an arm.</returns>
-        public bool EndChange(long change, TimeSpan dueTime, TimeSpan period, bool applied)
+        public bool EndChange(long change, TimerSchedule schedule, bool applied, long? latest)
         {
             _changesPending--;
             if (!applied || change <= _publishedChange)
@@ -820,46 +975,118 @@ public class ObservableTimeProvider : TimeProvider
                 return false;
             }
 
-            var arms = _dueTime == Timeout.InfiniteTimeSpan && dueTime != Timeout.InfiniteTimeSpan;
+            var arms = !_schedule.IsPending && schedule.Arms;
             _publishedChange = change;
-            _period = period;
-            _dueTime = _changeFiredDuring == change ? AfterFire(period) : dueTime;
+            _replacedSchedule = ReplacedBy(latest) is { } replaced && IsFireOnItsWay(replaced, schedule, latest) ? replaced : null;
+            _replacedAt = latest;
+            _schedule = schedule;
             return arms;
         }
 
+        /// <summary>Tells whether the timer can have been picked to fire with the schedule that a change replaces, without that
+        /// fire being recorded yet.</summary>
+        /// <param name="replaced">The schedule that the change replaces.</param>
+        /// <param name="schedule">The schedule that the change gives the timer. When it disables the timer, a fire that still
+        /// arrives is one of the replaced schedule, also when nothing tells whether that was due.</param>
+        /// <param name="latest">The latest time the clock can have.</param>
+        /// <returns>Whether such a fire can still arrive.</returns>
+        private static bool IsFireOnItsWay(TimerSchedule replaced, TimerSchedule schedule, long? latest)
+            => schedule.Arms ? replaced.CanBeDue(latest) : replaced.CanHaveFired(latest);
+
         /// <summary>
-        /// Records one callback fire: bumps this timer's fire count and re-points the current due time to
-        /// the post-fire schedule. A timer with a strictly-positive period re-arms at that period; a
-        /// non-periodic timer fires once and is then disabled (<see cref="Timeout.InfiniteTimeSpan"/>). Per
-        /// the <see cref="TimeProvider.CreateTimer(TimerCallback, object?, TimeSpan, TimeSpan)"/> contract,
-        /// non-periodic means a period of either <see cref="Timeout.InfiniteTimeSpan"/> or
-        /// <see cref="TimeSpan.Zero"/>. This keeps <see cref="ObservableTimeProvider.NextTimerDueTime"/>
-        /// correct after a timer fires rather than reporting the stale creation-time due. A fire during a
-        /// change belongs to the change started last, which publishes the post-fire schedule. Callers must hold
-        /// the owner's lock.
+        /// Records one callback fire: bumps this timer's fire count and moves the schedule that made it fire on to the next
+        /// fire, so <see cref="ObservableTimeProvider.NextTimerDueTime"/> is correct after a timer fires rather than
+        /// reporting the stale creation-time due. A fire during a change belongs to the change started last. It belongs to
+        /// the schedule before it when the new one cannot have made the timer fire: the new one disables the timer, or is not
+        /// due yet. Another thread that moved the clock had then picked the timer to fire just before the inner timer applied
+        /// the change. That fire can also arrive just after the change has ended. Callers must hold the owner's lock.
         /// </summary>
-        /// <returns><see langword="true"/> when the timer is periodic; <see langword="false"/> for a one-shot.</returns>
-        public bool RecordFire()
+        /// <param name="now">The clock's time as the timer fired.</param>
+        /// <param name="isMover">Whether the current thread moved the clock last.</param>
+        /// <returns>The schedule that made the timer fire.</returns>
+        public TimerSchedule RecordFire(ClockTime? now, bool isMover)
         {
             _timesFired++;
-            if (_changesPending > 0)
+            var isChanging = _changesPending > 0;
+            var current = isChanging ? _pendingSchedule! : _schedule;
+            var replaced = isChanging ? ReplacedBy(now?.Latest) : _replacedSchedule;
+            if (replaced is not null)
             {
-                _changeFiredDuring = _changesStarted;
-                return _pendingPeriod > TimeSpan.Zero;
+                return RecordFireOfEither(current, replaced, now, isMover);
             }
 
-            _dueTime = AfterFire(_period);
-            return _period > TimeSpan.Zero;
+            current.Fire(now?.Exact, isMover);
+            return current;
         }
 
-        /// <summary>The due time after a fire: the period for a periodic timer, otherwise disabled.</summary>
-        private static TimeSpan AfterFire(TimeSpan period) => period > TimeSpan.Zero ? period : Timeout.InfiniteTimeSpan;
+        /// <summary>Records a fire that arrives while the fire of a replaced schedule may be on its way. Callers must hold the
+        /// owner's lock.</summary>
+        /// <param name="current">The schedule of the timer.</param>
+        /// <param name="replaced">The schedule before it.</param>
+        /// <param name="now">The clock's time as the timer fired.</param>
+        /// <param name="isMover">Whether the current thread moved the clock last.</param>
+        /// <returns>The schedule that made the timer fire.</returns>
+        private TimerSchedule RecordFireOfEither(TimerSchedule current, TimerSchedule replaced, ClockTime? now, bool isMover)
+        {
+            var latest = now?.Latest;
+            if (!current.CanHaveFired(latest))
+            {
+                OnReplacedFired(replaced);
+                replaced.Fire(now?.Exact, isMover);
+                return replaced;
+            }
+
+            // When either schedule can have made the timer fire, nothing tells when the current one is due next.
+            var isEither = replaced.CanBeDue(latest) && (_changesPending > 0 || _replacedAt == latest);
+            _replacedSchedule = null;
+            current.Fire(isEither ? null : now?.Exact, isMover);
+            return current;
+        }
+
+        /// <summary>Notes that the fire of a replaced schedule has arrived. Callers must hold the owner's lock.</summary>
+        /// <param name="replaced">The schedule that made the timer fire.</param>
+        private void OnReplacedFired(TimerSchedule replaced)
+        {
+            if (replaced == _replacedSchedule && !replaced.IsPeriodic && _schedule.Arms)
+            {
+                // The one-shot timer fired before the change after all, so the change armed a timer that was not pending.
+                _owner._timersArmedByChangeCount++;
+            }
+
+            _replacedSchedule = null;
+        }
+
+        /// <summary>Gets the schedule whose fire may be on its way when a change replaces the published one: the published one,
+        /// or the one before it when its fire has yet to arrive or the published one disabled the timer. Callers must hold the
+        /// owner's lock.</summary>
+        /// <param name="latest">The latest time the clock can have.</param>
+        /// <returns>The schedule, or <see langword="null"/> when there is none.</returns>
+        private TimerSchedule? ReplacedBy(long? latest)
+        {
+            var isPreviousDue = _replacedAt == latest && _replacedSchedule?.CanBeDue(latest) is true;
+            return isPreviousDue || !_schedule.Arms ? _replacedSchedule : _schedule;
+        }
+
+        /// <summary>Forgets the clock times of the timer's schedules. Callers must hold the owner's lock.</summary>
+        public void ForgetTimes()
+        {
+            _schedule.ForgetTimes();
+            _pendingSchedule?.ForgetTimes();
+        }
+
+        /// <summary>Gets whether it takes the clock's time to tell which schedule makes the timer fire: the one it carries, or
+        /// the one before it. Read without the owner's lock: a change that starts meanwhile is as good as one that starts just
+        /// after the fire.</summary>
+        public bool NeedsClockToFire => Volatile.Read(ref _replacedSchedule) is not null || Volatile.Read(ref _changesPending) > 0;
 
         /// <summary>Gets the current due time. Callers must hold the owner's lock.</summary>
-        public TimeSpan DueTime => _dueTime;
+        public TimeSpan DueTime => _schedule.DueTime;
 
-        /// <summary>Projects the current schedule. Callers must hold the owner's lock.</summary>
-        public ActiveTimerInfo ToInfo() => new(_dueTime, _period) { TimesFired = _timesFired };
+        /// <summary>Projects the current schedule and the time left. Callers must hold the owner's lock.</summary>
+        /// <param name="now">The clock's time, or <see langword="null"/> to leave the time left out.</param>
+        /// <returns>The timer's description.</returns>
+        public ActiveTimerInfo ToInfo(long? now) =>
+            new(_schedule.DueTime, _schedule.Period) { TimesFired = _timesFired, RemainingTime = _schedule.Remaining(now) };
 
         /// <inheritdoc/>
         public void Dispose()

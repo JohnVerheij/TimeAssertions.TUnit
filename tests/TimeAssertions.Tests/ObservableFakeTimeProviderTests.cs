@@ -48,6 +48,32 @@ internal sealed class ObservableFakeTimeProviderTests
         await Assert.That(time.GetUtcNow()).IsEqualTo(Start);
     }
 
+    /// <summary>
+    /// Pins a defect of <see cref="FakeTimeProvider"/>, so that the update that fixes it does not go unnoticed: once a timer
+    /// callback has thrown, the fake clock fires no timer any more. Fixed in Microsoft's source on 2026-12-16 (issue 8044 of
+    /// dotnet/extensions), but not yet in the versions used here.
+    /// </summary>
+    [Test]
+    public async Task CallbackThrew_TheFakeFiresNoTimerAnyMore(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var time = new ObservableFakeTimeProvider(Start);
+        using var throwing = time.CreateTimer(
+            static _ => throw new InvalidOperationException("callback failed"),
+            state: null,
+            OneSecond,
+            Timeout.InfiniteTimeSpan);
+        await Assert.That(() => time.Advance(OneSecond)).ThrowsExactly<InvalidOperationException>();
+        using var other = time.CreateTimer(static _ => { }, state: null, OneSecond, Timeout.InfiniteTimeSpan);
+        var before = time.TimerFireCount;
+
+        time.Advance(FiveSeconds);
+
+        await Assert.That(time.TimerFireCount - before)
+            .IsEqualTo(0)
+            .Because("FakeTimeProvider stops after a callback that threw. 1 means that this version has the fix: expect 1 from now on, and add a test of the time left on a periodic timer whose callback threw");
+    }
+
     /// <summary><see cref="ObservableFakeTimeProvider.Advance"/> moves the clock and fires the timers that
     /// became due; <see cref="ObservableFakeTimeProvider.SetUtcNow"/> does the same to an absolute time.</summary>
     [Test]

@@ -138,7 +138,7 @@ internal sealed class FailureMessageTests
 
         await Assert.That(message).IsEqualTo(Lines(
             "Expected to have the next timer due in approximately 00:00:00.5000000 within tolerance 00:00:00.0010000",
-            "but it was due in 600ms, off by 100ms (expected=500ms, tolerance=1ms, actual=600ms, delta=100ms)",
+            "but its due time was 600ms, off by 100ms (expected=500ms, tolerance=1ms, actual=600ms, delta=100ms)",
             string.Empty,
             "at Assert.That(time).HasNextTimerDueApproximately(TimeSpan.FromMilliseconds(500), TimeSpan.FromMilliseconds(1))"));
     }
@@ -154,7 +154,7 @@ internal sealed class FailureMessageTests
 
         await Assert.That(message).IsEqualTo(Lines(
             "Expected to have the next timer due within [00:00:01, 00:00:02]",
-            "but it was due in 600ms (min=1000ms, max=2000ms, actual=600ms)",
+            "but its due time was 600ms (min=1000ms, max=2000ms, actual=600ms)",
             string.Empty,
             "at Assert.That(time).HasPendingTimerDueWithin(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2))"));
     }
@@ -173,6 +173,51 @@ internal sealed class FailureMessageTests
             TwoTimerSchedules,
             string.Empty,
             "at Assert.That(time).HasTimerScheduled(TimeSpan.FromSeconds(30), 2)"));
+    }
+
+    /// <summary>The text shows the due time a timer was set with and, where an advance shortened it, what is left. Times are
+    /// shown in full, so a near miss of a millisecond can be seen.</summary>
+    [Test]
+    public async Task HasTimerDueIn(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var time = new ObservableFakeTimeProvider();
+        using var budget = time.CreateTimer(static _ => { }, state: null, TimeSpan.FromSeconds(10), Timeout.InfiniteTimeSpan);
+        using var disabled = time.CreateTimer(static _ => { }, state: null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        time.Advance(TimeSpan.FromMilliseconds(3_001));
+        using var justSet = time.CreateTimer(static _ => { }, state: null, TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(1_500));
+
+        var message = await FailureOf(async () => await Assert.That(time).HasTimerDueIn(TimeSpan.FromSeconds(7), 1));
+
+        await Assert.That(message).IsEqualTo(Lines(
+            "Expected to have at least 1 active timer(s) due in 00:00:07",
+            "but found 0 (minimum=1, actual=0) among 3 active timer(s):",
+            "  [dueTime=infinite, period=one-shot]",
+            "  [dueTime=1.0s, period=1.5s]",
+            "  [dueTime=10.0s, remaining=6.999s, period=one-shot]",
+            string.Empty,
+            "at Assert.That(time).HasTimerDueIn(TimeSpan.FromSeconds(7), 1)"));
+    }
+
+    /// <summary>When the time left cannot be known, the text says so and why, and does not count the disabled timer.</summary>
+    [Test]
+    public async Task HasTimerDueIn_AutoAdvance(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var time = new ObservableFakeTimeProvider();
+        using var budget = time.CreateTimer(static _ => { }, state: null, TimeSpan.FromSeconds(10), Timeout.InfiniteTimeSpan);
+        using var disabled = time.CreateTimer(static _ => { }, state: null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        time.Fake.AutoAdvanceAmount = TimeSpan.FromSeconds(1);
+
+        var message = await FailureOf(async () => await Assert.That(time).HasTimerDueIn(TimeSpan.FromSeconds(10), 1));
+
+        await Assert.That(message).IsEqualTo(Lines(
+            "Expected to have at least 1 active timer(s) due in 00:00:10",
+            "but found 0 (minimum=1, actual=0) among 2 active timer(s); the time left is unknown for 1 of them, since that takes an ObservableFakeTimeProvider that is advanced with its own members (not through Fake or AutoAdvanceAmount) and not while a timer is being set:",
+            "  [dueTime=infinite, period=one-shot]",
+            "  [dueTime=10.0s, period=one-shot]",
+            string.Empty,
+            "at Assert.That(time).HasTimerDueIn(TimeSpan.FromSeconds(10), 1)"));
     }
 
     [Test]
@@ -452,6 +497,43 @@ internal sealed class FailureMessageTests
             TwoTimerSchedules,
             string.Empty,
             "at Assert.That(time).HasTimerScheduledEventually(TimeSpan.FromSeconds(30), 2, Bound, cancellationToken)"));
+    }
+
+    [Test]
+    public async Task HasTimerScheduledEventually_GivesTheDueTimeInFull(CancellationToken cancellationToken)
+    {
+        var (_, time) = TwoTimers();
+
+        var message = await FailureOf(async () =>
+            await Assert.That(time).HasTimerScheduledEventually(TimeSpan.FromMilliseconds(4321), 1, Bound, cancellationToken));
+
+        await Assert.That(message).StartsWith("Expected at least 1 active timer(s) scheduled at 4.321s within 50ms", StringComparison.Ordinal);
+    }
+
+    /// <summary>The exception of a source that throws is the inner exception of the failure, for an assertion that TUnit
+    /// generates from a method and for one that waits.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ThrowingSource_IsTheInnerException(bool waits, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var thrown = new InvalidOperationException("no provider");
+        Func<ObservableTimeProvider> source = () => throw thrown;
+
+        var failure = await Assert.That(async () =>
+        {
+            if (waits)
+            {
+                await Assert.That(source).HasActiveTimerCountEventually(1, Bound, cancellationToken);
+            }
+            else
+            {
+                await Assert.That(source).HasActiveTimerCount(1);
+            }
+        }).Throws<AssertionException>();
+
+        await Assert.That(failure!.InnerException).IsSameReferenceAs(thrown);
     }
 
     // --- the token ends an "eventually" wait: the cancellation says why ---

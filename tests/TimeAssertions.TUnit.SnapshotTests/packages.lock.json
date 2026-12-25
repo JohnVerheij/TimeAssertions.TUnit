@@ -169,7 +169,7 @@
           "Microsoft.Extensions.TimeProvider.Testing": "[10.11.1, )",
           "TUnit.Assertions": "[1.95.10, )",
           "TUnit.Core": "[1.95.10, )",
-          "TimeAssertions": "[0.13.0, )"
+          "TimeAssertions": "[0.14.0, )"
         }
       },
       "Microsoft.Extensions.TimeProvider.Testing": {
@@ -359,7 +359,7 @@
           "Microsoft.Extensions.TimeProvider.Testing": "[11.1.0, )",
           "TUnit.Assertions": "[1.95.10, )",
           "TUnit.Core": "[1.95.10, )",
-          "TimeAssertions": "[0.13.0, )"
+          "TimeAssertions": "[0.14.0, )"
         }
       },
       "Microsoft.Extensions.TimeProvider.Testing": {

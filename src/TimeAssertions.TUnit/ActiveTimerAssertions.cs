@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using TimeAssertions;
 using TUnit.Assertions.Attributes;
 using TUnit.Assertions.Core;
@@ -167,7 +168,8 @@ public static class ActiveTimerAssertions
     /// <em>without advancing the clock</em>. The "next" timer is the one with the smallest due time
     /// among the enabled (non-infinite) active timers. This verifies which delay a loop just
     /// scheduled (for example a step of an exponential backoff) rather than advancing fake time and
-    /// inferring the delay from when the callback fires.
+    /// inferring the delay from when the callback fires. The due time is the one the timer was set with, which an
+    /// advance does not shorten; for the time left, use <see cref="HasTimerDueIn"/>.
     /// </summary>
     /// <param name="value">The observable provider that tracked the timers.</param>
     /// <param name="expected">The expected due time of the next pending timer.</param>
@@ -201,7 +203,8 @@ public static class ActiveTimerAssertions
     /// Asserts that the next pending timer's due time falls within the inclusive range
     /// [<paramref name="min"/>, <paramref name="max"/>], inspecting the schedule the timer currently
     /// carries <em>without advancing the clock</em>. The "next" timer is the one with the smallest
-    /// due time among the enabled (non-infinite) active timers.
+    /// due time among the enabled (non-infinite) active timers. The due time is the one the timer was set with, which an
+    /// advance does not shorten; for the time left, use <see cref="HasTimerDueIn"/>.
     /// </summary>
     /// <param name="value">The observable provider that tracked the timers.</param>
     /// <param name="min">The inclusive lower bound of the expected due-time range.</param>
@@ -249,8 +252,9 @@ public static class ActiveTimerAssertions
     /// timers' schedules.</returns>
     /// <remarks>
     /// A timer carries the due time it was created or last changed with; after a fire, a periodic timer
-    /// carries its period and a one-shot timer none. To wait for a timer that background code has yet to
-    /// schedule, use <c>HasTimerScheduledEventually</c>.
+    /// carries its period and a one-shot timer none. An advance does not shorten it: 3 seconds after a timer was
+    /// set to 10, this still finds 10. To assert the 7 seconds that are left, use <see cref="HasTimerDueIn"/>. To
+    /// wait for a timer that background code has yet to schedule, use <c>HasTimerScheduledEventually</c>.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="value"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="dueTime"/> is negative, or
@@ -266,6 +270,51 @@ public static class ActiveTimerAssertions
         return CountScheduledAt(active, dueTime) >= atLeast
             ? AssertionResult.Passed
             : AssertionResult.Failed(TimeRenderingHelpers.FormatScheduledTimerShortfall(active, dueTime, atLeast));
+    }
+
+    /// <summary>
+    /// Asserts that at least <paramref name="atLeast"/> active timers have exactly <paramref name="remaining"/> left before
+    /// they fire, measured from now: 7 seconds after an advance of 3 seconds on a timer set to 10. For code that keeps one
+    /// deadline running while the clock moves, such as a budget shared by several calls: "after the first call took 3 s, 7 s
+    /// of the budget are left".
+    /// </summary>
+    /// <param name="value">The observable provider that tracked the timers.</param>
+    /// <param name="remaining">The time left to look for. Compared exactly. Must be non-negative.</param>
+    /// <param name="atLeast">The minimum number of active timers with <paramref name="remaining"/> left. Must be
+    /// positive.</param>
+    /// <returns><see cref="AssertionResult.Passed"/> when enough active timers have <paramref name="remaining"/> left;
+    /// otherwise <see cref="AssertionResult.Failed(string)"/> naming the active timers' schedules, with the time left on
+    /// each timer where it differs from its due time.</returns>
+    /// <remarks>
+    /// <para>
+    /// Right after a timer was set, the time left is its due time, and <see cref="HasTimerScheduled"/> finds it as well. A
+    /// timer that was set anew counts from then: an advance of 3 seconds and a new timer of 7 seconds leave 7 seconds, just as
+    /// one timer of 10 seconds does. A periodic timer is due one period after the time it was due before, also when one
+    /// advance passes several periods.
+    /// </para>
+    /// <para>
+    /// Works on an <see cref="ObservableFakeTimeProvider"/> that is advanced with its own members. The time left is unknown on
+    /// another provider, and in the cases that <see cref="ActiveTimerInfo.RemainingTime"/> names; the assertion then fails and
+    /// says for how many timers. It reads the clock (see <see cref="ObservableTimeProvider.MeasureActiveTimers"/>), so use it
+    /// where the test moves the clock, between two advances, not while another thread may be advancing it.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="value"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="remaining"/> is negative, or
+    /// <paramref name="atLeast"/> is not positive.</exception>
+    [GenerateAssertion(ExpectationMessage = "to have at least {atLeast} active timer(s) due in {remaining}", InlineMethodBody = false)]
+    public static AssertionResult HasTimerDueIn(this ObservableTimeProvider value, TimeSpan remaining, int atLeast = 1)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        ArgumentOutOfRangeException.ThrowIfLessThan(remaining, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(atLeast);
+
+        // One snapshot decides and describes, so a clock that moves meanwhile cannot make the message contradict the verdict.
+        var active = value.MeasureActiveTimers();
+        var found = active.Count(timer => timer.RemainingTime == remaining);
+        return found >= atLeast
+            ? AssertionResult.Passed
+            : AssertionResult.Failed(DescribeDueIn(active, found, atLeast));
     }
 
     /// <summary>
@@ -376,6 +425,28 @@ public static class ActiveTimerAssertions
     internal static string DescribeAtMost(IReadOnlyList<ActiveTimerInfo> active, int maximum)
         => string.Create(CultureInfo.InvariantCulture, $"found {active.Count} (maximum={maximum}, actual={active.Count})")
             + TimeRenderingHelpers.FormatActiveTimerSurvivors(active);
+
+    /// <summary>Describes a shortfall of timers with some time left, for <see cref="HasTimerDueIn"/>:
+    /// <c>found 0 (minimum=1, actual=0) among 2 active timer(s):</c> and the schedules. When the time left on scheduled timers
+    /// is unknown, the text says for how many, and what it takes.</summary>
+    /// <param name="active">The timers active when the assertion ran.</param>
+    /// <param name="found">The number of timers with the expected time left.</param>
+    /// <param name="minimum">The minimum number of them.</param>
+    /// <returns>The count found against the minimum, and the timers' schedules.</returns>
+    private static string DescribeDueIn(IReadOnlyList<ActiveTimerInfo> active, int found, int minimum)
+    {
+        var unknown = active.Count(static timer =>
+            timer.RemainingTime is null && timer.DueTime != System.Threading.Timeout.InfiniteTimeSpan);
+        var reason = unknown is 0
+            ? string.Empty
+            : string.Create(
+                CultureInfo.InvariantCulture,
+                $"; the time left is unknown for {unknown} of them, since that takes an ObservableFakeTimeProvider that is advanced with its own members (not through Fake or AutoAdvanceAmount) and not while a timer is being set");
+        return string.Create(
+                CultureInfo.InvariantCulture,
+                $"found {found} (minimum={minimum}, actual={found}) among {active.Count} active timer(s){reason}")
+            + TimeRenderingHelpers.FormatActiveTimerSurvivors(active);
+    }
 
     /// <summary>Counts the timers in <paramref name="timers"/> that carry <paramref name="dueTime"/>.</summary>
     /// <param name="timers">The timers to inspect.</param>

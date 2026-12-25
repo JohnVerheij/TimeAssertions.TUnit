@@ -27,6 +27,9 @@ public sealed class ObservableFakeTimeProvider : ObservableTimeProvider
     private const string SettleHint =
         " A loop that ends after its timer fires arms no new one; for a periodic timer use AdvanceUntilAsync.";
 
+    /// <summary>Where the fake clock stands. Used under the lock of the base class.</summary>
+    private readonly FakeClockPosition _position;
+
     /// <summary>Initializes a provider over a new <see cref="FakeTimeProvider"/> with its default start time.</summary>
     public ObservableFakeTimeProvider()
         : this(new FakeTimeProvider())
@@ -40,18 +43,23 @@ public sealed class ObservableFakeTimeProvider : ObservableTimeProvider
     {
     }
 
-    /// <summary>Wraps <paramref name="fake"/>, the fake clock the public constructors create.</summary>
-    private ObservableFakeTimeProvider(FakeTimeProvider fake)
+    /// <summary>Wraps <paramref name="fake"/>, the fake clock the public constructors create. The tests of this
+    /// class also wrap a fake clock of their own.</summary>
+    internal ObservableFakeTimeProvider(FakeTimeProvider fake)
         : base(fake)
     {
         Fake = fake;
+        _position = new FakeClockPosition(fake);
+        Clock = _position;
     }
 
     /// <summary>
     /// Gets the owned <see cref="FakeTimeProvider"/>, for its other settings (for example
     /// <see cref="FakeTimeProvider.AutoAdvanceAmount"/> or <see cref="FakeTimeProvider.SetLocalTimeZone"/>).
     /// Inject this <see cref="ObservableFakeTimeProvider"/> into the code under test, not the fake itself:
-    /// timers created directly on the fake are not observed.
+    /// timers created directly on the fake are not observed. Move the clock with the members of this object. After a move
+    /// through the fake itself, the time left (<see cref="ObservableTimeProvider.MeasureActiveTimers"/>) is unknown for every
+    /// timer that was set before this object moves the clock or measures the timers again.
     /// </summary>
     public FakeTimeProvider Fake { get; }
 
@@ -68,7 +76,26 @@ public sealed class ObservableFakeTimeProvider : ObservableTimeProvider
 
     /// <summary>Sets the fake clock to <paramref name="value"/>, firing every timer that becomes due.</summary>
     /// <param name="value">The new date and time.</param>
-    public void SetUtcNow(DateTimeOffset value) => Fake.SetUtcNow(value);
+    public void SetUtcNow(DateTimeOffset value)
+    {
+        if (ReadClock() is not { } now || value < now)
+        {
+            // Without a position to keep, or back in time, which the fake clock rejects.
+            Fake.SetUtcNow(value);
+            return;
+        }
+
+        // The fake clock counts in the ticks of the time it was given, so without its offset from UTC.
+        OnClockMoving(_position, TimeSpan.FromTicks(value.Ticks - now.Ticks));
+        try
+        {
+            Fake.SetUtcNow(value);
+        }
+        finally
+        {
+            OnClockMoved(_position);
+        }
+    }
 
     /// <summary>
     /// Advances the fake clock by <paramref name="delta"/> and then waits until the loops woken by it have
@@ -489,20 +516,30 @@ public sealed class ObservableFakeTimeProvider : ObservableTimeProvider
     /// <see cref="DateTimeOffset.MaxValue"/>.</exception>
     private void AdvanceClock(TimeSpan delta, string deltaName)
     {
-        // With AutoAdvanceAmount set, reading the clock moves it, so the check is left to the fake then.
-        if (Fake.AutoAdvanceAmount == TimeSpan.Zero)
+        if (ReadClock() is not { } now)
         {
-            var now = Fake.GetUtcNow();
-            if (delta > DateTimeOffset.MaxValue - now)
-            {
-                throw new ArgumentOutOfRangeException(
-                    deltaName,
-                    delta,
-                    $"An advance by {delta} from {now:O} would move the fake clock past DateTimeOffset.MaxValue.");
-            }
+            // With AutoAdvanceAmount set, reading the clock moves it, so the check is left to the fake.
+            Fake.Advance(delta);
+            return;
         }
 
-        Fake.Advance(delta);
+        if (delta > DateTimeOffset.MaxValue - now)
+        {
+            throw new ArgumentOutOfRangeException(
+                deltaName,
+                delta,
+                $"An advance by {delta} from {now:O} would move the fake clock past DateTimeOffset.MaxValue.");
+        }
+
+        OnClockMoving(_position, delta);
+        try
+        {
+            Fake.Advance(delta);
+        }
+        finally
+        {
+            OnClockMoved(_position);
+        }
     }
 
     /// <summary>Builds the exception for a cancellation that ended <c>AdvanceOnEachTimerUntilAsync</c> before its

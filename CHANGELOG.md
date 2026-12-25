@@ -15,6 +15,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-25: the time left on a timer
+
+### Added
+
+- **`HasTimerDueIn(TimeSpan remaining, int atLeast = 1)`**: at least `atLeast` active timers have exactly `remaining` left before they fire, such as 7 seconds after an advance of 3 seconds on a timer set to 10. It is for a deadline that keeps running while the fake clock moves, such as a time budget that several calls share. `HasTimerScheduled` finds a timer by the due time it was set with, which an advance does not shorten.
+- **`ObservableTimeProvider.MeasureActiveTimers()`** lists the active timers as `ActiveTimers` does, with the time left on each in the new **`ActiveTimerInfo.RemainingTime`**. The time left is known on an `ObservableFakeTimeProvider` that is advanced with its own members, and is `null` on another provider. `ActiveTimers` does not read the clock and leaves `RemainingTime` `null`.
+- **`TimeRenderingHelpers.FormatDurationExact(TimeSpan duration)`** formats a duration as `FormatDuration` does, but with every digit it has: `4.321s` where `FormatDuration` gives `4.3s`.
+
+### Changed
+
+- **`TUnit.Assertions`** and **`TUnit.Core`** minimum versions raised from 1.90.6 to 1.95.10.
+- **Failure texts that list the active timers**, and the expectation of `HasTimerScheduledEventually`, give each time in full instead of rounded, since the assertions compare them exactly: `4.321s` instead of `4.3s`.
+- **`ActiveTimerInfo.ToString()`** ends with the new `RemainingTime`.
+- **`HasNextTimerDueApproximately`** and **`HasPendingTimerDueWithin`** say `its due time was 600ms` instead of `it was due in 600ms`. They compare the due time the timer was set with, and less may be left of it. Their documentation, and that of `NextTimerDueTime`, now says so.
+- **The README** says when an analyzer rule that is information by default becomes a warning (a blanket severity in `.editorconfig`, not `AnalysisMode=All`), and shows how to give a block of several statements a time budget and how to wait for state that no timer change signals.
+
+### Fixed
+
+- **The assertions that TUnit generates from a method** (all but the `…Eventually` and `WithinTimeBudget…` ones) lost the exception of a source that threw, such as a delegate that computes the value. The failure named only its type. It is now the inner exception of the failure, so the test output shows its message and stack trace.
+- **A timer that one thread changed or disabled just as another thread advanced an `ObservableFakeTimeProvider` to its due time** could be listed as fired (with its period as the due time, or as disabled), although it carried the new schedule. `AdvanceAndSettleAsync` and the other settle helpers could then wait for a next timer until their token was canceled. The lists, the assertions on them and the settle helpers now follow the change. One case is left: a new due time that is no longer than the advance, where nothing tells which of the two schedules fired.
+- **A timer that was disabled with a due time such as -1.5 ms** was listed as pending. .NET drops the part below a millisecond, so it counts as `Timeout.InfiniteTimeSpan`, and the lists and assertions now show the timer as disabled.
+
 ## [0.13.0] - 2026-12-09: advance when timers exist, repeated settles, the first analyzers
 
 ### Added
@@ -312,7 +334,8 @@ First public release, positioned as the TUnit assertion package for projects com
 
 - **AOT-compatible, trimmable, no runtime reflection** in the assertion path.
 
-[unreleased]: https://github.com/JohnVerheij/TimeAssertions.TUnit/compare/v0.13.0...HEAD
+[unreleased]: https://github.com/JohnVerheij/TimeAssertions.TUnit/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/JohnVerheij/TimeAssertions.TUnit/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/JohnVerheij/TimeAssertions.TUnit/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/JohnVerheij/TimeAssertions.TUnit/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/JohnVerheij/TimeAssertions.TUnit/compare/v0.11.0...v0.11.1

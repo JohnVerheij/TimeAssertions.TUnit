@@ -73,7 +73,7 @@ This repo ships **two** NuGet packages:
 | Package | Purpose | Depends on |
 |---|---|---|
 | [`TimeAssertions`](https://www.nuget.org/packages/TimeAssertions/) | Framework-agnostic core: `ObservableTimeProvider` (timer tracking and event-driven waits), `ObservableFakeTimeProvider` (an observed fake clock with advance helpers), `TimeRenderingHelpers` (failure-message formatting), `TimelineRenderer`, and the [analyzers](#analyzers) `TIMEA001` to `TIMEA006` | `Microsoft.Extensions.TimeProvider.Testing` |
-| [`TimeAssertions.TUnit`](https://www.nuget.org/packages/TimeAssertions.TUnit/) | TUnit-specific entry points: `HasAdvancedExactly()`, `HasAdvancedApproximately()`, `HasUtcNow()`, `HasUtcNowApproximately()`, `IsRecent()`, `IsBeforeNow()`, `IsAfterNow()`, `WithinTimeBudget()`, `WithinTimeBudgetCapturing()`, `WasInvokedAtMostOncePer()`, `HasNoActiveTimers()`, `HasActiveTimerCount(int)`, `HasActiveTimers()`, `HasAtLeastActiveTimerCount(int)`, `HasAtMostActiveTimerCount(int)`, `HasNoActiveTimersEventually()`, `HasActiveTimerCountEventually()`, `HasAtLeastActiveTimerCountEventually()`, `HasAtMostActiveTimerCountEventually()`, `HasActiveTimersEventually()`, `HasNextTimerDueApproximately()`, `HasPendingTimerDueWithin()`, `HasTimerScheduled()`, `HasNoTimerScheduled()`, `HasTimerScheduledEventually()`, `HasTimerFiredCount(int)`, `HasNoTimerFired()`, `HasTimerFiredAtLeast(int)` | `TimeAssertions` + `TUnit.Assertions` + `TUnit.Core` + `Microsoft.Extensions.TimeProvider.Testing` |
+| [`TimeAssertions.TUnit`](https://www.nuget.org/packages/TimeAssertions.TUnit/) | TUnit-specific entry points: `HasAdvancedExactly()`, `HasAdvancedApproximately()`, `HasUtcNow()`, `HasUtcNowApproximately()`, `IsRecent()`, `IsBeforeNow()`, `IsAfterNow()`, `WithinTimeBudget()`, `WithinTimeBudgetCapturing()`, `WasInvokedAtMostOncePer()`, `HasNoActiveTimers()`, `HasActiveTimerCount(int)`, `HasActiveTimers()`, `HasAtLeastActiveTimerCount(int)`, `HasAtMostActiveTimerCount(int)`, `HasNoActiveTimersEventually()`, `HasActiveTimerCountEventually()`, `HasAtLeastActiveTimerCountEventually()`, `HasAtMostActiveTimerCountEventually()`, `HasActiveTimersEventually()`, `HasNextTimerDueApproximately()`, `HasPendingTimerDueWithin()`, `HasTimerScheduled()`, `HasNoTimerScheduled()`, `HasTimerScheduledEventually()`, `HasTimerDueIn()`, `HasTimerFiredCount(int)`, `HasNoTimerFired()`, `HasTimerFiredAtLeast(int)` | `TimeAssertions` + `TUnit.Assertions` + `TUnit.Core` + `Microsoft.Extensions.TimeProvider.Testing` |
 
 You install `TimeAssertions.TUnit`; `TimeAssertions` and `Microsoft.Extensions.TimeProvider.Testing` come transitively. Adapters for other test frameworks (NUnit, xUnit, MSTest) are not planned; the family targets TUnit.
 
@@ -83,7 +83,7 @@ The two packages place types in two namespaces with deliberately-different scope
 
 | Type / member | Namespace | Auto-imported? |
 |---|---|---|
-| `HasAdvancedExactly()`, `HasAdvancedApproximately()`, `HasUtcNow()`, `HasUtcNowApproximately()`, `IsRecent()`, `IsBeforeNow()`, `IsAfterNow()`, `WithinTimeBudget()`, `WithinTimeBudgetCapturing()`, `WasInvokedAtMostOncePer()`, `HasNoActiveTimers()`, `HasActiveTimerCount(int)`, `HasActiveTimers()`, `HasAtLeastActiveTimerCount(int)`, `HasAtMostActiveTimerCount(int)`, `HasNoActiveTimersEventually()`, `HasActiveTimerCountEventually()`, `HasAtLeastActiveTimerCountEventually()`, `HasAtMostActiveTimerCountEventually()`, `HasActiveTimersEventually()`, `HasNextTimerDueApproximately()`, `HasPendingTimerDueWithin()`, `HasTimerScheduled()`, `HasNoTimerScheduled()`, `HasTimerScheduledEventually()`, `HasTimerFiredCount(int)`, `HasNoTimerFired()`, `HasTimerFiredAtLeast(int)` (source-generated entries) | `TUnit.Assertions.Extensions` | **Yes**: TUnit auto-imports |
+| `HasAdvancedExactly()`, `HasAdvancedApproximately()`, `HasUtcNow()`, `HasUtcNowApproximately()`, `IsRecent()`, `IsBeforeNow()`, `IsAfterNow()`, `WithinTimeBudget()`, `WithinTimeBudgetCapturing()`, `WasInvokedAtMostOncePer()`, `HasNoActiveTimers()`, `HasActiveTimerCount(int)`, `HasActiveTimers()`, `HasAtLeastActiveTimerCount(int)`, `HasAtMostActiveTimerCount(int)`, `HasNoActiveTimersEventually()`, `HasActiveTimerCountEventually()`, `HasAtLeastActiveTimerCountEventually()`, `HasAtMostActiveTimerCountEventually()`, `HasActiveTimersEventually()`, `HasNextTimerDueApproximately()`, `HasPendingTimerDueWithin()`, `HasTimerScheduled()`, `HasNoTimerScheduled()`, `HasTimerScheduledEventually()`, `HasTimerDueIn()`, `HasTimerFiredCount(int)`, `HasNoTimerFired()`, `HasTimerFiredAtLeast(int)` (source-generated entries) | `TUnit.Assertions.Extensions` | **Yes**: TUnit auto-imports |
 | `FakeTimeProvider` (the testable-clock type) | `Microsoft.Extensions.Time.Testing` | **No**: needed at the call site; recommended for `GlobalUsings.cs` |
 | `ObservableTimeProvider`, `ObservableFakeTimeProvider` (timer observation and the observed fake clock), `TimeRenderingHelpers` (formatting utilities for failure messages) | `TimeAssertions` | **No**: needed at the call site; recommended for `GlobalUsings.cs` |
 | `WithinTimeBudgetAssertion<T>`, `WithinTimeBudgetCapturingAssertion<T>` (the assertion classes behind `WithinTimeBudget()` and `WithinTimeBudgetCapturing()`) | `TimeAssertions.TUnit` | **No**: needed at the call site; recommended for `GlobalUsings.cs` |
@@ -354,19 +354,20 @@ fakeTime.Advance(TimeSpan.FromSeconds(3));             // advance the inner fake
 await Assert.That(time).HasTimerFiredCount(3);         // the loop ran three times
 ```
 
-Advance fake time on the inner `FakeTimeProvider` you wrapped (keep a reference to it, as above), or use one `ObservableFakeTimeProvider` and advance that (see [Driving timer loops without real time](#driving-timer-loops-without-real-time)); `ObservableTimeProvider` forwards every clock operation to the inner provider. Once a periodic timer fires, `NextTimerDueTime` (and the `HasNextTimerDueApproximately` / `HasPendingTimerDueWithin` assertions) report the timer's period, since that is when the next callback is due. A one-shot timer that has fired is disabled and drops out of the pending-due calculation.
+Advance fake time on the inner `FakeTimeProvider` you wrapped (keep a reference to it, as above), or use one `ObservableFakeTimeProvider` and advance that (see [Driving timer loops without real time](#driving-timer-loops-without-real-time)); `ObservableTimeProvider` forwards every clock operation to the inner provider. Once a periodic timer fires, `NextTimerDueTime` (and the `HasNextTimerDueApproximately` / `HasPendingTimerDueWithin` assertions) report the timer's period: the due time it carries from then on, whatever part of it has passed. `HasTimerDueIn` looks at the time left. A one-shot timer that has fired is disabled and drops out of the pending-due calculation.
 
 ### Pending-timer due-time assertions
 
-These assertions inspect the schedule pending timers carry on an `ObservableTimeProvider` **without advancing the clock**, so a test can verify which delay a loop just scheduled (for example a step of an exponential backoff, or an auto-close due in 30 s) rather than advancing fake time and inferring the delay from when the callback fires. `HasNextTimerDueApproximately` and `HasPendingTimerDueWithin` look at the "next" timer, the one with the smallest due time among the enabled (non-infinite) active timers; the underlying `ObservableTimeProvider.NextTimerDueTime` property exposes that value (or `null` when no enabled timer is pending). `HasTimerScheduled` and its siblings find a timer by its due time among any number of timers. A timer carries the due time it was created or last changed with; after a fire, a periodic timer carries its period and a one-shot timer none.
+These assertions inspect the schedule pending timers carry on an `ObservableTimeProvider` **without advancing the clock**, so a test can verify which delay a loop just scheduled (for example a step of an exponential backoff, or an auto-close set to 30 s) rather than advancing fake time and inferring the delay from when the callback fires. `HasNextTimerDueApproximately` and `HasPendingTimerDueWithin` look at the "next" timer, the one with the smallest due time among the enabled (non-infinite) active timers; the underlying `ObservableTimeProvider.NextTimerDueTime` property exposes that value (or `null` when no enabled timer is pending). `HasTimerScheduled` and its siblings find a timer by its due time among any number of timers. A timer carries the due time it was created or last changed with; after a fire, a periodic timer carries its period and a one-shot timer none. An advance does not shorten the due time: 3 s after a timer was set to 10 s, it still carries 10 s. The 7 s that are left are what `HasTimerDueIn` looks for; `ObservableTimeProvider.MeasureActiveTimers()` lists the active timers with that time in `RemainingTime`.
 
 | Entry point | Behavior |
 |---|---|
 | `HasNextTimerDueApproximately(TimeSpan expected, TimeSpan tolerance)` | Asserts the next pending timer's due time is within `tolerance` of `expected`. On failure the message names the expected and observed due times and the delta, with a grep-friendly `(expected=Xms, tolerance=Yms, actual=Zms, delta=Wms)` trailer, or `actual=none` when no enabled timer is pending. |
 | `HasPendingTimerDueWithin(TimeSpan min, TimeSpan max)` | Asserts the next pending timer's due time falls within the inclusive range `[min, max]`. On failure the message names the range and observed due time, with a `(min=Xms, max=Yms, actual=Zms)` trailer, or `actual=none` when no enabled timer is pending. |
-| `HasTimerScheduled(TimeSpan dueTime, int atLeast = 1)` | Asserts that at least `atLeast` active timers carry `dueTime` (compared exactly, as the code under test passed it), whatever else is pending: "the auto-close is due in 30 s" while a heartbeat runs every second. On a shortfall the message lists every active timer's schedule with a `(minimum=N, actual=M)` trailer. |
+| `HasTimerScheduled(TimeSpan dueTime, int atLeast = 1)` | Asserts that at least `atLeast` active timers carry `dueTime` (compared exactly, as the code under test passed it), whatever else is pending: "the auto-close was set to 30 s" while a heartbeat runs every second. On a shortfall the message lists every active timer's schedule with a `(minimum=N, actual=M)` trailer. |
 | `HasNoTimerScheduled()` | Asserts that no active timer has a pending due time. An undisposed timer that is disabled (a fired one-shot timer, or one changed to `Timeout.InfiniteTimeSpan`) passes; `HasNoActiveTimers()` would fail on it. |
 | `HasTimerScheduledEventually(TimeSpan dueTime, [int atLeast,] [TimeSpan timeout,] CancellationToken)` | Waits, event-driven, until enough timers carry `dueTime`: "both ping loops armed their 30 s delay" while a start-up gate and an hourly refresh are pending too. Bounded by the token, or by `timeout` of real time. |
+| `HasTimerDueIn(TimeSpan remaining, int atLeast = 1)` *(v0.14.0+)* | Asserts that at least `atLeast` active timers have `remaining` left before they fire (compared exactly), measured from now. On a shortfall the message lists every active timer's schedule with the time left, and a `(minimum=N, actual=M)` trailer. The time left is known on an `ObservableFakeTimeProvider`; on another provider the assertion fails and says so. |
 
 ```csharp
 var time = new ObservableTimeProvider(new FakeTimeProvider());
@@ -377,9 +378,27 @@ await client.OnDisconnect();   // first reconnect attempt scheduled
 await Assert.That(time).HasNextTimerDueApproximately(
     TimeSpan.FromMilliseconds(500), tolerance: TimeSpan.FromMilliseconds(1));
 
-// Assert the intent (a close is due in 30 s) among other pending timers:
+// Assert the intent (a close was set to 30 s) among other pending timers:
 await Assert.That(time).HasTimerScheduled(TimeSpan.FromSeconds(30));
 ```
+
+`HasTimerDueIn` is for a deadline that keeps running while the clock moves, such as one time budget for several calls. It asks what is left of it:
+
+```csharp
+var time = new ObservableFakeTimeProvider();
+var uploader = new Uploader(time, budget: TimeSpan.FromSeconds(10));   // one budget for connecting and sending
+
+var uploading = uploader.UploadAsync(file, cancellationToken);         // waits for the connection
+time.Advance(TimeSpan.FromSeconds(3));
+
+await Assert.That(time).HasTimerDueIn(TimeSpan.FromSeconds(7));        // 7 s of the budget are left
+```
+
+When the code sets a new timer for what is left, on another thread, wait for that timer with `HasTimerScheduledEventually(TimeSpan.FromSeconds(7), cancellationToken)`: a timer that was just set has its whole due time left.
+
+An `ObservableFakeTimeProvider` knows the time left because it moves its clock itself. So advance it with its own members (`Advance`, `SetUtcNow`, `AdvanceAndSettleAsync` and the others). The time left is unknown while `Fake.AutoAdvanceAmount` is set. After a move through `Fake` it is unknown for every timer that was set before the provider next advances or measures its timers. Don't move the clock through `Fake` and back again: the provider can't notice that, and the time left is then wrong.
+
+`HasTimerDueIn` and `MeasureActiveTimers()` read the clock, and a fake clock that is read fires the timers that are due, on the thread that reads it. Use them where the test moves the clock, between two advances, and not in the condition of `WaitUntilAsync` or while another thread may be advancing: that advance can then return before its timers have fired. `ActiveTimers`, `NextTimerDueTime` and the other timer assertions do not read the clock.
 
 ### Driving timer loops without real time
 
@@ -581,9 +600,21 @@ at Assert.That(time).HasNoActiveTimers()
 
 ```text
 Expected to have the next timer due in approximately 00:00:00.5000000 within tolerance 00:00:00.0010000
-but it was due in 600ms, off by 100ms (expected=500ms, tolerance=1ms, actual=600ms, delta=100ms)
+but its due time was 600ms, off by 100ms (expected=500ms, tolerance=1ms, actual=600ms, delta=100ms)
 
 at Assert.That(time).HasNextTimerDueApproximately(TimeSpan.FromMilliseconds(500), TimeSpan.FromMilliseconds(1))
+```
+
+**The time left (`HasTimerDueIn`):** `remaining` is shown where it differs from the due time.
+
+```text
+Expected to have at least 1 active timer(s) due in 00:00:07
+but found 0 (minimum=1, actual=0) among 3 active timer(s):
+  [dueTime=infinite, period=one-shot]
+  [dueTime=1.0s, period=1.5s]
+  [dueTime=10.0s, remaining=6.999s, period=one-shot]
+
+at Assert.That(time).HasTimerDueIn(TimeSpan.FromSeconds(7), 1)
 ```
 
 **An "eventually" wait that reached its bound (`HasActiveTimerCountEventually`):**
