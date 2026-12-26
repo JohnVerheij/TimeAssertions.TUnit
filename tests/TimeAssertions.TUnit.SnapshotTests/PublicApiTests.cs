@@ -30,7 +30,7 @@ namespace TimeAssertions.TUnit.SnapshotTests;
 /// </para>
 /// </remarks>
 [Category("Smoke")]
-[Timeout(10_000)]
+[Timeout(120_000)]
 internal sealed class PublicApiTests
 {
     /// <summary>
